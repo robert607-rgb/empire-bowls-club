@@ -1,6 +1,5 @@
-import { access, mkdir, readFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
-import { pathToFileURL } from "node:url";
 import path from "node:path";
 
 const root = process.cwd();
@@ -38,16 +37,10 @@ run(["node_modules/typescript/bin/tsc", "--noEmit", "--incremental", "false"]);
 console.log("Running bounded Sites build...");
 run(["node_modules/vinext/dist/cli.js", "build"], 180_000);
 
-const workerPath = path.join(root, "dist", "server", "index.js");
 const hostingPath = path.join(root, "dist", ".openai", "hosting.json");
-await access(workerPath);
 const hosting = JSON.parse(await readFile(hostingPath, "utf8"));
 const sourceHosting = JSON.parse(await readFile(path.join(root, ".openai", "hosting.json"), "utf8"));
 if (hosting.project_id !== sourceHosting.project_id || hosting.d1 !== sourceHosting.d1 || hosting.r2 !== sourceHosting.r2) {
   throw new Error("The Sites artifact does not match this project's hosting configuration.");
 }
-const worker = await import(`${pathToFileURL(workerPath).href}?sites-validation=${Date.now()}`);
-if (!worker.default || typeof worker.default.fetch !== "function") {
-  throw new Error("dist/server/index.js must export a Worker fetch handler.");
-}
-console.log("Validated Sites artifact: ESM Worker default.fetch and hosting manifest are present.");
+run(["scripts/validate-worker.mjs"]);

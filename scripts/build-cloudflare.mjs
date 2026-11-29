@@ -1,7 +1,7 @@
-import { access, readFile } from "node:fs/promises";
+import { access } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
-import { pathToFileURL } from "node:url";
 import path from "node:path";
+import { validateBuiltWorker } from "./validate-worker.mjs";
 
 const root = process.cwd();
 const env = { ...process.env, CLOUDFLARE_TARGET_BUILD: "1" };
@@ -35,12 +35,4 @@ const build = spawnSync(vinext, ["build"], {
 if (build.error) throw build.error;
 if (build.status !== 0) process.exit(build.status ?? 1);
 
-const workerPath = path.join(root, "dist", "server", "index.js");
-const hostingPath = path.join(root, "dist", ".openai", "hosting.json");
-await access(workerPath);
-JSON.parse(await readFile(hostingPath, "utf8"));
-const worker = await import(`${pathToFileURL(workerPath).href}?cloudflare-validation=${Date.now()}`);
-if (!worker.default || typeof worker.default.fetch !== "function") {
-  throw new Error("dist/server/index.js must export a Worker fetch handler.");
-}
-console.log("Validated Cloudflare artifact: Worker entrypoint and Sites manifest are present.");
+await validateBuiltWorker(root);
