@@ -1,0 +1,204 @@
+.team-scorecards-print-sheet {
+  display: none;
+}
+
+@media print {
+  @page club-team-scorecards {
+    size: A4 landscape;
+    /* Leave no page margin for the browser's automatic header and footer.
+       The card layout supplies its own printable inset. */
+    margin: 0;
+  }
+
+  body.team-scorecards-printing > :not(.team-scorecards-print-sheet) {
+    display: none !important;
+  }
+
+  body.team-scorecards-printing {
+    margin: 0 !important;
+    padding: 0 !important;
+    min-height: 0 !important;
+    background: #fff !important;
+  }
+
+  body.team-scorecards-printing > .team-scorecards-print-sheet {
+    display: block;
+    color: #111;
+    background: #fff;
+  }
+
+  .team-scorecards-print-sheet table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+
+  body.team-scorecards-printing > .team-scorecards-print-sheet {
+    page: club-team-scorecards;
+    width: 94.6%;
+    margin: 0 auto;
+  }
+
+  .team-scorecard-page {
+    --scorecard-unit: 1mm;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: calc(3 * var(--scorecard-unit));
+    box-sizing: border-box;
+    height: 208mm;
+    padding: 5mm 0;
+    break-inside: avoid;
+    font: calc(2.82 * var(--scorecard-unit))/1.15 Arial, sans-serif;
+  }
+
+  /* Keep the card dimensions and type proportional when the print dialog
+     changes the available page area, including at custom print scales. */
+  @supports (width: 1cqw) {
+    body.team-scorecards-printing > .team-scorecards-print-sheet {
+      width: min(94.6%, 146vh);
+      container-type: inline-size;
+    }
+
+    .team-scorecard-page {
+      --scorecard-unit: calc(100cqw / 281);
+      height: 99.5vh;
+      padding: 2.4vh 0;
+    }
+  }
+
+  .team-scorecard-page + .team-scorecard-page {
+    page-break-before: always;
+    break-before: page;
+  }
+
+  .team-scorecard {
+    display: grid;
+    grid-template-rows: auto auto auto minmax(0, 1fr);
+    min-width: 0;
+  }
+
+  .team-scorecard header {
+    display: grid;
+    grid-template-columns: calc(21 * var(--scorecard-unit)) minmax(0, 1fr);
+    align-items: center;
+    height: calc(17 * var(--scorecard-unit));
+    margin: 0 0 calc(2 * var(--scorecard-unit));
+  }
+
+  .team-scorecard header img {
+    width: calc(21 * var(--scorecard-unit));
+    height: calc(17 * var(--scorecard-unit));
+    object-fit: contain;
+  }
+
+  .team-scorecard h2 {
+    margin: 0;
+    color: inherit;
+    font: bold calc(3.175 * var(--scorecard-unit))/1.15 Arial, sans-serif;
+    letter-spacing: normal;
+    text-align: center;
+    text-transform: uppercase;
+  }
+
+  .team-scorecard-match {
+    display: grid;
+    grid-template-columns: 58% minmax(0, 1fr);
+    column-gap: calc(2 * var(--scorecard-unit));
+    margin: 0;
+  }
+
+  .team-scorecard-match > div {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: calc(19 * var(--scorecard-unit)) minmax(0, 1fr);
+    align-items: center;
+    min-height: calc(5.5 * var(--scorecard-unit));
+  }
+
+  .team-scorecard-match > .team-scorecard-date {
+    grid-column: 1;
+    grid-template-columns: calc(10 * var(--scorecard-unit)) minmax(0, 1fr);
+  }
+
+  .team-scorecard-match > .team-scorecard-rink {
+    grid-column: 2;
+    grid-template-columns: calc(8 * var(--scorecard-unit)) minmax(0, 1fr);
+  }
+
+  .team-scorecard-match dt {
+    font-weight: bold;
+  }
+
+  .team-scorecard-match dd {
+    display: flex;
+    align-items: center;
+    min-height: calc(5.5 * var(--scorecard-unit));
+    margin: 0;
+    border-bottom: calc(0.2 * var(--scorecard-unit)) solid #222;
+    overflow-wrap: anywhere;
+  }
+
+  .team-scorecard table {
+    margin: 0;
+    table-layout: fixed;
+  }
+
+  .team-scorecard th,
+  .team-scorecard td {
+    border: calc(0.2 * var(--scorecard-unit)) solid #222;
+    padding: 0 calc(0.6 * var(--scorecard-unit));
+    text-align: center;
+    vertical-align: middle;
+    overflow-wrap: anywhere;
+    word-break: normal;
+  }
+
+  .team-scorecard-lineup thead tr {
+    height: calc(5 * var(--scorecard-unit));
+  }
+
+  .team-scorecard-lineup thead th,
+  .team-scorecard-lineup thead td {
+    border: 0;
+    border-bottom: calc(0.2 * var(--scorecard-unit)) solid #222;
+  }
+
+  .team-scorecard-lineup thead td,
+  .team-scorecard-ends thead th:nth-child(3) {
+    width: calc(10 * var(--scorecard-unit));
+  }
+
+  .team-scorecard-lineup tbody tr {
+    height: calc(6 * var(--scorecard-unit));
+  }
+
+  .team-scorecard-lineup tbody td:first-child {
+    border-left: 0;
+    text-align: left;
+  }
+
+  .team-scorecard-lineup tbody td:last-child {
+    border-right: 0;
+  }
+
+  .team-scorecard-ends {
+    height: 100%;
+  }
+
+  .team-scorecard-ends thead th {
+    height: calc(5.5 * var(--scorecard-unit));
+    white-space: nowrap;
+    background: #eee;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+
+  .team-scorecard-ends tbody th {
+    border-top: 0;
+    border-bottom: 0;
+    font-weight: normal;
+  }
+
+  .team-scorecard-ends tbody tr:last-child th {
+    border-bottom: calc(0.2 * var(--scorecard-unit)) solid #222;
+  }
+}

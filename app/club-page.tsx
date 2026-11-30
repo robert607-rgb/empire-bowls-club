@@ -1,5 +1,6 @@
 "use client";
 
+import { TeamSheetScorecardButton } from "./team-sheet-scorecards";
 import "./gallery.css";
 import "./gallery-admin.css";
 import "./member-overview.css";
@@ -3602,6 +3603,10 @@ function AdminTeamSheetManager({
                 </span>
               </div>
               {sheet.draft && <span>Draft</span>}
+              {!!sheet.rinks.length && (
+                <TeamSheetScorecardButton className="button" match={{ ...sheet, date: sheet.matchDate, start_time: sheet.startTime }}
+                  rinks={sheet.rinks} crest={{ src: "/optimized/empire-crest.webp", alt: "Empire Bowls Club crest" }}/>
+              )}
               <button type="button" onClick={() => edit(sheet)}>{sheet.draft ? "Edit or publish draft" : "Edit line-up"}</button>
               {!sheet.draft && <TeamSheetEmail sheet={sheet} />}
               <button type="button" onClick={()=>void archive(sheet)}>Archive</button>
