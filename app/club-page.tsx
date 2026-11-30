@@ -3594,8 +3594,9 @@ function AdminTeamSheetManager({
       </form>
       {sheets.length ? (
         <div className="published-team-sheets">
-          {sheets.filter(sheet=>!sheet.archived).map((sheet) => (
-            <article key={sheet.id}>
+          {sheets.filter(sheet=>!sheet.archived).map((sheet) => {
+            const fixture = fixtures.find(item => item.id === sheet.fixtureId);
+            return <article key={sheet.id}>
               <div>
                 <b>Empire v {sheet.opponent}</b>
                 <span>
@@ -3604,7 +3605,8 @@ function AdminTeamSheetManager({
               </div>
               {sheet.draft && <span>Draft</span>}
               {!!sheet.rinks.length && (
-                <TeamSheetScorecardButton className="button" match={{ ...sheet, date: sheet.matchDate, start_time: sheet.startTime }}
+                <TeamSheetScorecardButton className="button" match={{ competition: fixture?.competition || sheet.competition, date: fixture?.date ?? sheet.matchDate,
+                    start_time: fixture?.time ?? sheet.startTime, opponent: fixture?.opponent ?? sheet.opponent, venue: sheet.venue }}
                   rinks={sheet.rinks} crest={{ src: "/optimized/empire-crest.webp", alt: "Empire Bowls Club crest" }}/>
               )}
               <button type="button" onClick={() => edit(sheet)}>{sheet.draft ? "Edit or publish draft" : "Edit line-up"}</button>
@@ -3617,8 +3619,8 @@ function AdminTeamSheetManager({
               >
                 Delete
               </button>
-            </article>
-          ))}
+            </article>;
+          })}
         </div>
       ) : null}
       {sheets.some(sheet=>sheet.archived) && <details><summary>Archived team sheets</summary>{sheets.filter(sheet=>sheet.archived).map(sheet=><article key={sheet.id}><b>Empire v {sheet.opponent}</b> · {sheet.competition} · {displayDate(sheet.matchDate)} <button type="button" onClick={()=>void archive(sheet,true)}>Restore</button> <button type="button" onClick={()=>void remove(sheet)}>Delete</button></article>)}</details>}
