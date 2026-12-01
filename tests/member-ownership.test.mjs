@@ -4,8 +4,33 @@ import { DatabaseSync } from 'node:sqlite';
 import { build } from 'esbuild';
 class TestDatabase {
   constructor() { this.sql = new DatabaseSync(':memory:'); this.sql.exec(`CREATE TABLE empire_members (id INTEGER PRIMARY KEY, name TEXT NOT NULL); INSERT INTO empire_members VALUES (1,'Alice Example'),(2,'Bob Example'); CREATE TABLE empire_bookings (id INTEGER PRIMARY KEY AUTOINCREMENT,booking_date TEXT NOT NULL,rink_number INTEGER NOT NULL,time_slot TEXT NOT NULL,booking_name TEXT NOT NULL,created_at TEXT NOT NULL,fixture_key TEXT,UNIQUE(booking_date,rink_number,time_slot)); CREATE TABLE empire_player_requests (id INTEGER PRIMARY KEY,match_name TEXT,match_date TEXT,players_required INTEGER,names_json TEXT,created_at TEXT); INSERT INTO empire_player_requests VALUES (1,'Match','2099-10-29',3,'["Earlier Name"]','2026-01-01');`); }
-  prepare(sql) {const db=this.sql;let args=[];return {bind(...v){args=v;return this},async all(){return {results:db.prepare(sql).all(...args)}},async first(){return db.prepare(sql).get(...args)??null},async run(){const result=db.prepare(sql).run(...args);return {meta:{changes:Number(result.changes),last_row_id:Number(result.lastInsertRowid)}}}}}
-  async batch(statements){this.sql.exec('BEGIN');try{const results=[];for(const s of statements)results.push(await s.run());this.sql.exec('COMMIT');return results}catch(error){this.sql.exec('ROLLBACK');throw error}}
+  prepare(sql) {
+    const db = this.sql;
+    let args = [];
+    return {
+      bind(...v) { args = v; return this; },
+      async all() { return { results: db.prepare(sql).all(...args) }; },
+      async first() { return db.prepare(sql).get(...args) ?? null; },
+      execute() {
+        const statement = db.prepare(sql);
+        if (statement.columns().length) return { results: statement.all(...args), meta: { changes: 0 } };
+        const result = statement.run(...args);
+        return { meta: { changes: Number(result.changes), last_row_id: Number(result.lastInsertRowid) } };
+      },
+      async run() { return this.execute(); },
+    };
+  }
+  async batch(statements) {
+    this.sql.exec('BEGIN');
+    try {
+      const results = statements.map(statement => statement.execute());
+      this.sql.exec('COMMIT');
+      return results;
+    } catch (error) {
+      this.sql.exec('ROLLBACK');
+      throw error;
+    }
+  }
 }
 const db=new TestDatabase();
 globalThis.__ownershipDeps={
@@ -74,6 +99,78 @@ test('admin can book several sessions on a member’s behalf with member ownersh
  const date='2026-11-03';const response=await bookings.POST(req('admin','POST',{bookingDate:date,rinkNumber:2,timeSlots:['10:00–12:00','12:00–14:00'],memberId:1,bookingType:'Roll Up',bookingName:'Ignored'}));assert.equal(response.status,201);
  const list=(await (await bookings.GET(req('alice','GET',undefined,'?date='+date))).json()).bookings;assert.equal(list.length,2);assert.ok(list.every(b=>b.canCancel&&b.bookingName.startsWith('Alice Example')));
  assert.equal((await bookings.POST(req('admin','POST',{bookingDate:date,rinkNumber:3,timeSlots:['10:00–12:00'],memberId:999,bookingName:'Unknown'}))).status,400);
+});
+
+test('a member can book independent rink and time pairs and a conflict saves none of the batch', async () => {
+  const bookingDate = '2030-02-04';
+  const selections = [
+    { rinkNumber: 1, timeSlot: '10:00–12:00' },
+    { rinkNumber: 5, timeSlot: '18:00–21:00' },
+    { rinkNumber: 1, timeSlot: '14:00–16:00' },
+  ];
+  const saved = await bookings.POST(req('alice', 'POST', { bookingDate, selections, bookingType: 'Roll Up' }));
+  assert.equal(saved.status, 201);
+  const conflict = await bookings.POST(req('bob', 'POST', {
+    bookingDate,
+    selections: [selections[2], { rinkNumber: 2, timeSlot: '12:00–14:00' }, selections[1]],
+  }));
+  assert.equal(conflict.status, 409);
+  assert.deepEqual((await conflict.json()).conflicts, [selections[2], selections[1]].map(selection => ({ ...selection, reason: 'booked' })));
+  const view = await (await bookings.GET(req('alice', 'GET', undefined, `?date=${bookingDate}`))).json();
+  assert.equal(view.bookings.length, 3);
+  assert.ok(view.bookings.every(booking => booking.canCancel));
+});
+
+test('only one overlapping batch commits when two people reserve concurrently', async () => {
+  const bookingDate = '2030-02-06';
+  const shared = { rinkNumber: 2, timeSlot: '10:00–12:00' };
+  const batches = [
+    [shared, { rinkNumber: 3, timeSlot: '18:00–21:00' }],
+    [shared, { rinkNumber: 4, timeSlot: '16:00–18:00' }],
+  ];
+  const replies = await Promise.all(['alice', 'bob'].map((role, index) =>
+    bookings.POST(req(role, 'POST', { bookingDate, selections: batches[index] }))
+  ));
+  assert.deepEqual(replies.map(response => response.status).sort(), [201, 409]);
+  const winner = replies.findIndex(response => response.status === 201);
+  const conflict = await replies[1 - winner].json();
+  assert.deepEqual(conflict.conflicts, [{ ...shared, reason: 'booked' }]);
+  const view = await (await bookings.GET(req(winner ? 'bob' : 'alice', 'GET', undefined, `?date=${bookingDate}`))).json();
+  assert.deepEqual(view.bookings.map(({ rinkNumber, timeSlot }) => ({ rinkNumber, timeSlot })), batches[winner]);
+  assert.ok(view.bookings.every(booking => booking.canCancel));
+});
+
+test('Bookings administrators can persist a validated palette for both booking views', async () => {
+  const onDate = '?date=2030-02-04';
+  const initial = await (await bookings.GET(req('alice', 'GET', undefined, onDate))).json();
+  assert.equal(initial.colours['Roll Up'], '#fbe4e7');
+  assert.ok(initial.bookings.every(booking => booking.bookingType === 'Roll Up' && booking.bookingLabel === 'Alice Example'));
+  const colours = { ...initial.colours, League: '#e0e9fc' };
+  assert.equal((await bookings.PUT(req('alice', 'PUT', { colours }))).status, 403);
+  for (const League of ['#000000', 'url(bad)', colours.Competition]) {
+    assert.equal((await bookings.PUT(req('admin', 'PUT', { colours: { ...colours, League } }))).status, 400);
+  }
+  assert.equal((await bookings.PUT(req('admin', 'PUT', { colours }))).status, 200);
+  for (const role of ['alice', 'admin']) {
+    const response = await bookings.GET(req(role, 'GET', undefined, onDate));
+    assert.equal(response.headers.get('cache-control'), 'private, no-store');
+    assert.match(response.headers.get('vary'), /Cookie/);
+    assert.deepEqual((await response.json()).colours, colours);
+  }
+});
+
+test('invalid pairs and maintenance reject the full batch', async () => {
+  const bookingDate = '2030-02-08';
+  const maintenance = { rinkNumber: 6, timeSlot: '10:00–12:00' };
+  const available = { rinkNumber: 2, timeSlot: '12:00–14:00' };
+  for (const selections of [[available, available], [available, { ...available, rinkNumber: 7 }], [available, { ...available, timeSlot: '09:00–11:00' }]]) {
+    assert.equal((await bookings.POST(req('alice', 'POST', { bookingDate, selections }))).status, 400);
+  }
+  const response = await bookings.POST(req('admin', 'POST', { bookingDate, selections: [available, maintenance], memberId: 1 }));
+  assert.equal(response.status, 409);
+  assert.deepEqual((await response.json()).conflicts, [{ ...maintenance, reason: 'maintenance' }]);
+  const view = await (await bookings.GET(req('admin', 'GET', undefined, `?date=${bookingDate}`))).json();
+  assert.equal(view.bookings.filter(booking => booking.id !== null).length, 0);
 });
 
 test('sign-up match time and venue persist, members cannot alter them, and expired sheets close',async()=>{

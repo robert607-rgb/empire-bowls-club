@@ -1,3 +1,11 @@
+.rink-booking-tool {
+  min-width: 0;
+}
+
+.booking-scroll {
+  max-width: 100%;
+}
+
 .booking-scroll table {
   min-width: 980px;
   table-layout: fixed;
@@ -21,15 +29,24 @@
 
 .booking-scroll .taken {
   color: #17273d;
-  background: #f3e5ba;
+  background: var(--booking-colour, #e9ece8);
   cursor: pointer;
+}
+
+.booking-scroll .taken:disabled {
+  opacity: 1;
+  cursor: default;
 }
 
 .booking-scroll .taken:hover,
 .booking-scroll .taken:focus-visible {
-  background: #ead293;
+  background: var(--booking-colour, #e9ece8);
+}
+
+.booking-scroll button:focus-visible,
+.booking-scroll:focus-visible {
   outline: 3px solid #8c1f2d;
-  outline-offset: -3px;
+  outline-offset: 2px;
 }
 
 .booking-scroll .taken b,
@@ -43,11 +60,102 @@
 
 .booking-scroll .taken span {
   margin-top: 5px;
-  color: #8c1f2d;
+  color: #354654;
   font-size: 11px;
   font-weight: 800;
 }
-.booking-scroll button.selected-slot { outline: 4px solid #ca8a04; outline-offset: -4px; background: #fff2bf; color: #143b2d; font-weight: 800; }
+.booking-scroll button.selected-slot,
+.booking-scroll button.selected-slot:hover {
+  box-shadow: inset 0 0 0 4px #163f2d;
+  background: #fff2bf;
+  color: #163f2d;
+  font-weight: 800;
+}
+
+@media (forced-colors: active) {
+  .booking-scroll button.selected-slot {
+    border: 3px solid Highlight;
+  }
+}
+
+.booking-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0;
+  margin: 16px 0;
+  list-style: none;
+}
+
+.booking-key li {
+  background: var(--booking-colour);
+  color: #17273d;
+  border: 1px solid #78848e;
+  border-radius: 4px;
+  padding: 4px 8px;
+  font-size: 13px;
+}
+
+.rink-booking-tool .booking-form {
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.rink-booking-tool .booking-form .booking-selection {
+  flex-basis: 100%;
+  min-width: 0;
+}
+
+.booking-selection ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+  gap: 4px 18px;
+  padding-left: 18px;
+  margin: 8px 0 0;
+}
+
+.rink-booking-tool .booking-form :is(.primary, .text-button),
+.booking-colour-settings :is(summary, button) {
+  min-height: 44px;
+}
+
+.booking-colour-settings {
+  border-top: 1px solid #c6c7b8;
+  margin-top: 20px;
+}
+
+.booking-colour-settings summary {
+  align-content: center;
+  cursor: pointer;
+  font-weight: 800;
+}
+
+.booking-colour-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 118px), 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.booking-colour-options label {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.rink-booking-tool .booking-colour-options input[type="color"] {
+  width: 100%;
+  min-height: 44px;
+  padding: 4px;
+  cursor: pointer;
+}
+
+.booking-colour-settings button {
+  margin: 0 8px 8px 0;
+}
+
 .directory-email { margin: 1rem 0; padding: 1rem; border: 1px solid currentColor; border-radius: .6rem; }
 .directory-email summary { cursor: pointer; font-weight: 700; }
 .directory-email label { display: block; margin: .75rem 0; }

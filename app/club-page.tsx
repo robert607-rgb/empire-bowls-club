@@ -16,6 +16,7 @@ import {clubToday,millisecondsUntilNextClubDay} from "../lib/club-date";
 import {loadMemberHome} from "../lib/member-home-data";
 import CompetitionTool from "./competition-tool";
 import RinkUsage from "./rink-usage";
+import RinkBookings from "./rink-bookings";
 import EmpireIntro from "./empire-intro";
 import AdminAccessTool from "./admin-access-tool";
 import type { AdminSection } from "../lib/empire-admin-access";
@@ -62,14 +63,6 @@ export type Page =
   | "Fixtures"
   | "Play bowls"
   | "Contact";
-type Booking = {
-  id: number | null;
-  rinkNumber: number;
-  timeSlot: string;
-  bookingName: string;
-  fixtureKey?: string | null;
-  canCancel?: boolean;
-};
 type Fixture = {
   id: number;
   date: string;
@@ -174,13 +167,6 @@ const nav: Page[] = [
   "Fixtures",
   "Play bowls",
   "Contact",
-];
-const timeSlots = [
-  "10:00–12:00",
-  "12:00–14:00",
-  "14:00–16:00",
-  "16:00–18:00",
-  "18:00–21:00",
 ];
 const displayDate = (value: string) =>
   new Intl.DateTimeFormat("en-GB", {
@@ -2165,21 +2151,13 @@ function MemberZone({
   password: string;
   onLeave: () => void;
 }) {
-  const [date, setDate] = useState(today());
-  const [bookings, setBookings] = useState<Booking[]>([]);
   const [members, setMembers] = useState<MemberContact[]>([]);
   const [playerMembers, setPlayerMembers] = useState<PlayerMember[]>([]);
   const [playing, setPlaying] = useState(false);
   const [files, setFiles] = useState<ClubFile[]>([]);
   const [teamSheets, setTeamSheets] = useState<TeamSheet[]>([]);
-  const [selected, setSelected] = useState<{
-    rink: number;
-    slots: string[];
-  } | null>(null);
   const [identity,setIdentity]=useState<{id:number;name:string}|null>(null);
   const [alerts,setAlerts]=useState<{id:number;opponent:string;competition:string;date:string;role:string;startTime?:string;venue?:string}[]>([]);
-  const [bookingType, setBookingType] = useState("Roll Up");
-  const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const tabs = [
     { id: "bookings", panel: "bookings", label: "Rink Booking", playing: true },
@@ -2198,11 +2176,13 @@ function MemberZone({
   const headers = useMemo(() => apiHeaders("member", password), [password]);
   const refresh = useCallback(async () => {
     try {
-      const data=await loadMemberHome(date,headers);
+      const data=await loadMemberHome(headers);
       setIdentity(data.member);setAlerts(data.alerts);
-      setPlaying("playing" in data ? data.playing === true : true);
-      setPlayerMembers("playerMembers" in data && Array.isArray(data.playerMembers) ? data.playerMembers : []);
-      setBookings(data.bookings);setMembers(data.members);setFiles(data.files);setTeamSheets(data.sheets);
+      setPlaying(data.playing);
+      setPlayerMembers(data.playerMembers);
+      setMembers(data.members);
+      setFiles(data.files);
+      setTeamSheets(data.sheets);
       setError("");
     } catch {
       setPlaying(false);
@@ -2214,7 +2194,7 @@ function MemberZone({
       setTeamSheets([]);
       setError("We could not refresh the members area. Please try again.");
     }
-  }, [date, headers]);
+  }, [headers]);
   useEffect(() => {
     const handleUpdate = () => void refresh();
     const timer = window.setTimeout(handleUpdate, 0);
@@ -2232,64 +2212,6 @@ function MemberZone({
       window.removeEventListener("focus", handleUpdate);
     };
   }, [refresh]);
-  const submitBooking = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!selected) return;
-    setNotice("");
-    setError("");
-    try {
-      const response = await fetch("/api/empire/bookings", {
-        method: "POST",
-        headers: { ...headers, "content-type": "application/json" },
-        body: JSON.stringify({
-          bookingDate: date,
-          rinkNumber: selected.rink,
-          timeSlots: selected.slots,
-          bookingType,
-
-        }),
-      });
-      const result = await response.json();
-      if (!response.ok) {
-        setError(result.error || "We could not save that booking.");
-        return;
-      }
-      setNotice(
-        `Rink ${selected.rink} is booked for ${selected.slots.join(", ")} on ${displayDate(date)}.`,
-      );
-      setSelected(null);
-
-      setBookingType("Roll Up");
-      void refresh();
-    } catch {
-      setError("We could not save that booking. Please try again.");
-    }
-  };
-  const removeBooking = async (booking: Booking) => {
-    if (!window.confirm(`Remove ${booking.bookingName} from this rink?`))
-      return;
-    setNotice("");
-    setError("");
-    try {
-      const response = await fetch("/api/empire/bookings", {
-        method: "DELETE",
-        headers: { ...headers, "content-type": "application/json" },
-        body: JSON.stringify({ id: booking.id }),
-      });
-      if (!response.ok) {
-        setError("We could not remove that booking.");
-        return;
-      }
-      setNotice("The rink booking has been removed.");
-      void refresh();
-    } catch {
-      setError("We could not remove that booking. Please try again.");
-    }
-  };
-  const bookingFor = (rink: number, slot: string) =>
-    bookings.find(
-      (booking) => booking.rinkNumber === rink && booking.timeSlot === slot,
-    );
   const visibleMembers = members.filter((member) => matchesDirectorySearch(member,directorySearch));
   const group = (category: ClubFile["category"]) =>
     files.filter((file) => file.category === category);
@@ -2320,120 +2242,8 @@ function MemberZone({
           </button>
         ))}
       </div>
-      {error && memberTab !== "bookings" && <Status type="error" message={error} />}
-      {memberTab === "bookings" && <section className="booking-panel" id="member-bookings" role="tabpanel">
-        <div className="booking-head">
-          <div>
-            <p className="eyebrow">Six-rink booking</p>
-            <h2>Choose a free rink and session.</h2>
-          </div>
-          <label>
-            Date
-            <input
-              type="date"
-              min={today()}
-              value={date}
-              onChange={(event) => { setDate(event.target.value); setSelected(null); }}
-            />
-          </label>
-        </div>
-        <p className="booking-date">
-          Availability for <b>{displayDate(date)}</b>. You can remove your own bookings; older bookings and fixture rinks are managed by an administrator. Friday green maintenance is protected.
-        </p>
-        <div className="booking-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>Time</th>
-                {[1, 2, 3, 4, 5, 6].map((rink) => (
-                  <th key={rink}>Rink {rink}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {timeSlots.map((slot) => (
-                <tr key={slot}>
-                  <th>{slot}</th>
-                  {[1, 2, 3, 4, 5, 6].map((rink) => {
-                    const booking = bookingFor(rink, slot);
-                    return (
-                      <td key={rink}>
-                        <button
-                          className={booking ? "taken" : selected?.rink === rink && selected.slots.includes(slot) ? "available selected-slot" : "available"}
-                          aria-pressed={!booking ? selected?.rink === rink && selected.slots.includes(slot) : undefined}
-                          disabled={Boolean(booking) && !booking?.canCancel}
-                          onClick={() => {
-                            if (booking && booking.id !== null && booking.canCancel) {
-                              void removeBooking(booking);
-                            } else {
-                              setSelected((previous) => {
-                                if (!previous || previous.rink !== rink) return { rink, slots: [slot] };
-                                const slots = previous.slots.includes(slot) ? previous.slots.filter((item) => item !== slot) : [...previous.slots, slot];
-                                return slots.length ? { rink, slots } : null;
-                              });
-                              setNotice("");
-                              setError("");
-                            }
-                          }}
-                        >
-                          {booking ? (
-                            <>
-                              <b>{booking.bookingName.split(" · ")[0]}</b>
-                              <span>
-                                {booking.bookingName.split(" · ")[1] ||
-                                  "Booked"}{" "}
-                                {booking.id === null ? "· Unavailable" : booking.fixtureKey ? "· Fixture booking" : booking.canCancel ? "· Remove" : "· Booked"}
-                              </span>
-                            </>
-                          ) : (
-                            selected?.rink === rink && selected.slots.includes(slot) ? "✓ Selected" : "Available"
-                          )}
-                        </button>
-                      </td>
-                    );
-                  })}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        {selected && (
-          <form className="booking-form" onSubmit={submitBooking}>
-            <div>
-              <b>Rink {selected.rink}</b>
-              <span>
-                {selected.slots.join(", ")} · {displayDate(date)}
-              </span>
-            </div>
-            <label>
-              Booking for
-              <input value={identity?.name??""} readOnly aria-readonly="true" />
-            </label>
-            <label>
-              Booking type
-              <select
-                value={bookingType}
-                onChange={(event) => setBookingType(event.target.value)}
-              >
-                <option>Roll Up</option>
-                <option>League</option>
-                <option>Competition</option>
-                <option>Neutral</option>
-              </select>
-            </label>
-            <button className="primary">Confirm booking</button>
-            <button
-              className="text-button"
-              type="button"
-              onClick={() => setSelected(null)}
-            >
-              Cancel
-            </button>
-          </form>
-        )}
-        {notice && <Status message={notice} />}
-        {error && <Status type="error" message={error} />}
-      </section>}
+      {memberTab === "bookings" && <RinkBookings headers={headers} memberName={identity?.name} updateEvent={EMPIRE_DATA_UPDATED_EVENT} />}
+      {error && <Status type="error" message={error} />}
       {memberTab === "bookings" ? null : memberTab === "competitions" ? (
         <section className="member-content" id="member-competitions">
           <CompetitionTool members={playerMembers} />
@@ -4035,40 +3845,9 @@ function AdminGalleryPanel({
   );
 }
 
-function AdminBookings({ password, members }: { password: string; members: PlayerMember[] }) {
-  const [date, setDate] = useState(today());
-  const [bookings, setBookings] = useState<Booking[]>([]);
-  const [selected, setSelected] = useState<{rink:number; slots:string[]}|null>(null);
-  const [memberId, setMemberId] = useState("");
-  const [bookingType, setBookingType] = useState("Roll Up");
-  const [message, setMessage] = useState("");
-  const [error, setError] = useState("");
-  const refresh = useCallback(async () => {
-    try {
-      const response = await fetch(`/api/empire/bookings?date=${date}`, { headers: apiHeaders("admin", password) });
-      if (!response.ok) throw new Error();
-      setBookings((await response.json()).bookings ?? []);
-      setError("");
-    } catch { setError("Bookings could not be loaded."); }
-  }, [date, password]);
-  useEffect(() => { const timer = window.setTimeout(() => void refresh(), 0); return () => window.clearTimeout(timer); }, [refresh]);
-  const remove = async (booking: Booking) => {
-    if (!window.confirm(`Remove ${booking.bookingName} from rink ${booking.rinkNumber}?`)) return;
-    try {
-      const response = await fetch("/api/empire/bookings", { method: "DELETE", headers: { ...apiHeaders("admin", password), "content-type": "application/json" }, body: JSON.stringify({ id: booking.id }) });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || "Booking could not be removed.");
-      await refresh();
-    } catch (failure) { setError(failure instanceof Error ? failure.message : "Booking could not be removed."); }
-  };
-  async function book(event:FormEvent<HTMLFormElement>) {
-    event.preventDefault(); if(!selected) return;
-    const member=members.find(m=>m.id===Number(memberId)); if(!member){setError("Choose a member.");return;}
-    try {const response=await fetch("/api/empire/bookings",{method:"POST",headers:{...apiHeaders("admin",password),"content-type":"application/json"},body:JSON.stringify({bookingDate:date,rinkNumber:selected.rink,timeSlots:selected.slots,memberId:member.id,bookingName:member.name,bookingType})});const result=await response.json();if(!response.ok)throw new Error(result.error||"Could not save bookings.");setMessage(`Booked rink ${selected.rink}: ${selected.slots.join(", ")}.`);setSelected(null);setError("");await refresh();}catch(e){setError(e instanceof Error?e.message:"Could not save bookings.");}
-  }
-  return <section className="admin-card"><p className="eyebrow">Rink bookings</p><h2>Manage bookings</h2><p>Select one or more sessions on a rink, or remove an existing booking. Fixtures are managed in Fixtures.</p><label>Date <input type="date" value={date} onChange={event=>{setDate(event.target.value);setSelected(null)}} /></label>{error&&<Status type="error" message={error}/ >}{message&&<Status message={message}/ >}
-  <div className="booking-scroll"><table><thead><tr><th>Time</th>{[1,2,3,4,5,6].map(rink=><th key={rink}>Rink {rink}</th>)}</tr></thead><tbody>{timeSlots.map(slot=><tr key={slot}><th>{slot}</th>{[1,2,3,4,5,6].map(rink=>{const booking=bookings.find(item=>item.rinkNumber===rink&&item.timeSlot===slot);const checked=selected?.rink===rink&&selected.slots.includes(slot);return <td key={rink}><button type="button" className={booking?'taken':checked?'available selected-slot':'available'} aria-pressed={booking?undefined:checked} disabled={!!booking&&!booking.canCancel} onClick={()=>{if(booking){if(booking.canCancel)void remove(booking);return}setMessage("");setSelected(current=>{if(!current||current.rink!==rink)return {rink,slots:[slot]};const slots=current.slots.includes(slot)?current.slots.filter(value=>value!==slot):[...current.slots,slot];return slots.length?{rink,slots}:null})}}>{booking?<><b>{booking.bookingName}</b><span>{booking.canCancel?'Remove':'Unavailable'}</span></>:checked?'✓ Selected':'Available'}</button></td>})}</tr>)}</tbody></table></div>
-  {selected&&<form className="booking-form" onSubmit={book}><div><b>Rink {selected.rink}</b><span>{selected.slots.join(', ')} · {displayDate(date)}</span></div><label>Member<select required value={memberId} onChange={event=>setMemberId(event.target.value)}><option value="">Choose a member</option>{members.map(member=><option key={member.id} value={member.id}>{member.name}</option>)}</select></label><label>Booking type<select value={bookingType} onChange={event=>setBookingType(event.target.value)}><option>Roll Up</option><option>League</option><option>Competition</option><option>Neutral</option></select></label><button className="primary">Confirm booking</button><button type="button" onClick={()=>setSelected(null)}>Clear selection</button></form>}</section>;
+function AdminBookings({ password, members }: { password: string; members: { id: number; name: string }[] }) {
+  const headers = useMemo(() => apiHeaders("admin", password), [password]);
+  return <RinkBookings headers={headers} members={members} updateEvent={EMPIRE_DATA_UPDATED_EVENT} />;
 }
 
 function AdminPlayerRequestOverview({

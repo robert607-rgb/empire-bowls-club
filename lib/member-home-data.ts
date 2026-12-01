@@ -1,12 +1,25 @@
-export async function loadMemberHome(date:string,headers:HeadersInit,request:typeof fetch=fetch){
-  const responses=await Promise.all([
-    request(`/api/empire/bookings?date=${encodeURIComponent(date)}`,{headers}),
-    request('/api/empire/members',{headers}),
-    request('/api/empire/uploads',{headers}),
-    request('/api/empire/team-sheets',{headers}),
-    request('/api/empire/member-home',{headers,cache:'no-store'}),
+export async function loadMemberHome(headers: HeadersInit, request: typeof fetch = fetch) {
+  const read = async (path: string) => {
+    const response = await request(`/api/empire/${path}`, { headers, cache: "no-store" });
+    if (!response.ok) throw new Error("Member data request failed");
+    return response.json();
+  };
+
+  const home = await read("member-home");
+  const playing = home.playing !== false;
+  const [directory, files, teams, players] = await Promise.all([
+    read("members"),
+    read("uploads"),
+    playing ? read("team-sheets") : { sheets: [] },
+    playing ? read("members?view=players") : { members: [] },
   ]);
-  if(responses.some(response=>!response.ok))throw new Error('Member data request failed');
-  const [booking,members,files,teams,home]=await Promise.all(responses.map(response=>response.json())) as Array<Record<string,any>>;
-  return {bookings:booking.bookings??[],members:members.members??[],files:files.files??[],sheets:teams.sheets??[],member:home.member,alerts:home.alerts??[]};
+  return {
+    members: directory.members ?? [],
+    files: files.files ?? [],
+    sheets: teams.sheets ?? [],
+    playerMembers: players.members ?? [],
+    member: home.member,
+    alerts: home.alerts ?? [],
+    playing,
+  };
 }
