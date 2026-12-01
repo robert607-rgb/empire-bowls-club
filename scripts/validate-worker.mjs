@@ -6,7 +6,7 @@ import { Miniflare } from "miniflare";
 const defaultRoot = fileURLToPath(new URL("../", import.meta.url));
 
 // Vinext's Cloudflare tracing adapter imports a workerd built-in module.
-export async function createBuiltWorker(projectRoot = defaultRoot, bindings = {}) {
+export async function createBuiltWorker(projectRoot = defaultRoot, bindings = {}, serveAssets = false) {
   const serverDir = path.join(projectRoot, "dist", "server");
   const config = JSON.parse(await readFile(path.join(serverDir, "wrangler.json"), "utf8"));
   const entries = await readdir(serverDir, { recursive: true, withFileTypes: true });
@@ -27,8 +27,11 @@ export async function createBuiltWorker(projectRoot = defaultRoot, bindings = {}
         compatibilityDate: config.compatibility_date,
         compatibilityFlags: config.compatibility_flags,
         manifest: { mainModule: config.main, modulesRoot: serverDir, modules },
+        assets: serveAssets ? { directory: path.join(projectRoot, "dist", "client"), hasUserWorker: true } : undefined,
         env: {
-          ASSETS: { type: "fetcher", handler: () => new Response("Not found", { status: 404 }) },
+          ASSETS: serveAssets
+            ? { type: "assets" }
+            : { type: "fetcher", handler: () => new Response("Not found", { status: 404 }) },
           ...bindings,
         },
       },
