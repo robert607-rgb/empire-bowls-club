@@ -99,6 +99,17 @@
 .rink-booking-tool .booking-form {
   flex-wrap: wrap;
   align-items: center;
+  color: #17273d;
+}
+
+.rink-booking-tool .booking-form select {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  margin-top: 5px;
+  padding: 6px 10px;
+  border: 1px solid #78848e;
+  border-radius: 4px;
 }
 
 .rink-booking-tool .booking-form .booking-selection {

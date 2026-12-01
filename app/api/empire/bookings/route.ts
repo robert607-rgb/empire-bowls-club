@@ -14,6 +14,7 @@ import {
   type BookingSelection,
 } from "../../../../lib/empire-bookings";
 import { isClubDate } from "../../../../lib/club-date";
+import { playingMemberSql } from "../../../../lib/empire-membership";
 import { apiError, cleanText, getEmpireDatabase, getEmpireSession, readJson, sameOrigin, unauthorized } from "../_server";
 import { ensureMemberOwnership } from "../member-ownership";
 
@@ -111,10 +112,15 @@ export async function POST(request: Request) {
     await ensureMemberOwnership(db);
     const member = session.access === "member" ? await db.prepare("SELECT name FROM empire_members WHERE id = ?").bind(session.member_id).first<{ name: string }>() : null;
     if (session.access === "member" && !member) return unauthorized();
-    const adminMemberId = session.access === "admin" && input.memberId !== undefined ? Number(input.memberId) : null;
+    const submittedMemberId = input.memberId;
+    const adminMemberId = session.access === "admin" && submittedMemberId !== undefined
+      ? (typeof submittedMemberId === "number" || typeof submittedMemberId === "string" ? Number(submittedMemberId) : NaN)
+      : null;
     if (adminMemberId !== null && (!Number.isSafeInteger(adminMemberId) || adminMemberId < 1)) return json({ error: "Choose a valid member." }, 400);
-    const adminMember = adminMemberId ? await db.prepare("SELECT name FROM empire_members WHERE id = ?").bind(adminMemberId).first<{ name: string }>() : null;
-    if (adminMemberId && !adminMember) return json({ error: "That member is no longer in the directory." }, 400);
+    const adminMember = adminMemberId
+      ? await db.prepare(`SELECT m.name FROM empire_members m WHERE m.id = ? AND ${playingMemberSql("m")}`).bind(adminMemberId).first<{ name: string }>()
+      : null;
+    if (adminMemberId && !adminMember) return json({ error: "Choose an active playing member." }, 400);
     const ownerId = session.access === "member" ? session.member_id : adminMemberId;
     const name = member?.name || adminMember?.name || bookingNameInput;
     const bookingName = bookingType ? `${name} · ${bookingType}` : name;
@@ -134,9 +140,11 @@ export async function POST(request: Request) {
       )
       INSERT INTO empire_bookings (id, booking_date, rink_number, time_slot, booking_name, created_at)
       SELECT id, day, rink, slot, name, created FROM requested CROSS JOIN details
-      WHERE ? = 1 AND NOT EXISTS (
+      WHERE ? = 1
+        AND (? IS NULL OR EXISTS (SELECT 1 FROM empire_members m WHERE m.id = ? AND ${playingMemberSql("m")}))
+        AND NOT EXISTS (
         SELECT 1 FROM empire_bookings b JOIN requested r ON r.rink = b.rink_number AND r.slot = b.time_slot WHERE b.booking_date = details.day
-      )`).bind(payload, bookingDate, bookingName, new Date().toISOString(), Number(maintenance.size === 0)),
+      )`).bind(payload, bookingDate, bookingName, new Date().toISOString(), Number(maintenance.size === 0), ownerId, ownerId),
     ];
     if (ownerId !== null) {
       statements.push(db.prepare(`INSERT INTO empire_booking_owners (booking_id, member_id)
@@ -151,6 +159,7 @@ export async function POST(request: Request) {
         if (occupied.has(key)) return [{ ...selection, reason: "booked" }];
         return [];
       });
+      if (!conflicts.length) return json({ error: "The booking owner is no longer eligible to play." }, 403);
       const details = conflicts.map(conflict => `${formatBookingSelection(conflict)} (${conflict.reason})`).join(", ");
       return json({ error: `Sessions unavailable: ${details}. No bookings were saved.`, conflicts }, 409);
     }

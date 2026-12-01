@@ -7,7 +7,7 @@ class TestDatabase {
   INSERT INTO empire_members(id,name) VALUES (1,'Alice Example'),(2,'Bob Example');
   CREATE TABLE empire_inactive_members (member_id INTEGER PRIMARY KEY);
   CREATE TABLE empire_member_credentials (member_id INTEGER PRIMARY KEY);
-  INSERT INTO empire_member_credentials VALUES (1),(2),(3),(4);
+  INSERT INTO empire_member_credentials VALUES (1),(2),(3);
   CREATE TABLE empire_fixtures (id INTEGER PRIMARY KEY,opponent TEXT, fixture_date TEXT, start_time TEXT); CREATE TABLE empire_bookings (id INTEGER PRIMARY KEY AUTOINCREMENT,booking_date TEXT NOT NULL,rink_number INTEGER NOT NULL,time_slot TEXT NOT NULL,booking_name TEXT NOT NULL,created_at TEXT NOT NULL,fixture_key TEXT,UNIQUE(booking_date,rink_number,time_slot)); CREATE TABLE empire_player_requests (id INTEGER PRIMARY KEY,match_name TEXT,match_date TEXT,players_required INTEGER,names_json TEXT,created_at TEXT); INSERT INTO empire_player_requests VALUES (1,'Match','2099-10-29',3,'["Earlier Name"]','2026-01-01');`); }
   prepare(sql) {
     const db = this.sql;
@@ -106,6 +106,22 @@ test('admin can book several sessions on a member’s behalf with member ownersh
  const date='2026-11-03';const response=await bookings.POST(req('admin','POST',{bookingDate:date,rinkNumber:2,timeSlots:['10:00–12:00','12:00–14:00'],memberId:1,bookingType:'Roll Up',bookingName:'Ignored'}));assert.equal(response.status,201);
  const list=(await (await bookings.GET(req('alice','GET',undefined,'?date='+date))).json()).bookings;assert.equal(list.length,2);assert.ok(list.every(b=>b.canCancel&&b.bookingName.startsWith('Alice Example')));
  assert.equal((await bookings.POST(req('admin','POST',{bookingDate:date,rinkNumber:3,timeSlots:['10:00–12:00'],memberId:999,bookingName:'Unknown'}))).status,400);
+});
+
+test('admin can reserve on behalf of an active Junior member and rejects ineligible member IDs', async () => {
+  await db.prepare(`INSERT INTO empire_members (id,name,membership_type) VALUES
+    (4,'Social Example','Social member'),(5,'Inactive Example','Full member'),(6,'Memorial Example','RIP'),
+    (7,'No Credential Example','Full member'),(8,'Junior Example','Junior member')`).run();
+  await db.prepare('INSERT INTO empire_member_credentials VALUES (4),(5),(6),(8)').run();
+  await db.prepare('INSERT INTO empire_inactive_members VALUES (5)').run();
+  const details = { bookingDate: '2030-02-11', rinkNumber: 2, timeSlot: '16:00–18:00', bookingType: 'Roll Up' };
+  for (const memberId of [4, 5, 6, 7, true]) {
+    assert.equal((await bookings.POST(req('admin', 'POST', { ...details, memberId }))).status, 400);
+  }
+  const response = await bookings.POST(req('admin', 'POST', { ...details, memberId: 8, bookingName: 'Ignored' }));
+  assert.equal(response.status, 201);
+  const view = await (await bookings.GET(req('admin', 'GET', undefined, '?date=2030-02-11'))).json();
+  assert.equal(view.bookings[0].bookingLabel, 'Junior Example');
 });
 
 test('a member can book independent rink and time pairs and a conflict saves none of the batch', async () => {

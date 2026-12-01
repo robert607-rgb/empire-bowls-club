@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { clubToday, isClubDate } from "../lib/club-date";
 import {
   bookingColourTypes,
@@ -43,6 +43,8 @@ export default function RinkBookings({ headers, updateEvent, memberName, members
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const loadController = useRef<AbortController | null>(null);
+  const memberLabel = useId();
+  const typeLabel = useId();
 
   const refresh = useCallback(async () => {
     if (!isClubDate(date)) return;
@@ -212,14 +214,14 @@ export default function RinkBookings({ headers, updateEvent, memberName, members
             <li key={bookingKey(selection)}>{formatBookingSelection(selection)}{occupied.has(bookingKey(selection)) && " · Unavailable"}</li>
           )}</ul>
         </div>
-        {admin ? <label>Member
-          <select required value={memberId} disabled={pending} onChange={event => setMemberId(event.target.value)}>
+        {admin ? <label><span id={memberLabel}>Member</span>
+          <select aria-labelledby={memberLabel} required value={memberId} disabled={pending} onChange={event => setMemberId(event.target.value)}>
             <option value="">Choose a member</option>
             {members.map(member => <option key={member.id} value={member.id}>{member.name}</option>)}
           </select>
         </label> : <label>Booking for<input value={memberName ?? ""} readOnly /></label>}
-        <label>Booking type
-          <select value={bookingType} disabled={pending} onChange={event => {
+        <label><span id={typeLabel}>Booking type</span>
+          <select aria-labelledby={typeLabel} value={bookingType} disabled={pending} onChange={event => {
             if (isBookingType(event.target.value)) setBookingType(event.target.value);
           }}>
             {bookingTypes.map(type => <option key={type}>{type}</option>)}
