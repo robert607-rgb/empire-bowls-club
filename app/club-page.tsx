@@ -1,5 +1,7 @@
 "use client";
 
+import { AdminNotices } from "./club-notices";
+import { SponsorStrip, usePublishedSponsors } from "./sponsor-strip";
 import { TeamSheetScorecardButton } from "./team-sheet-scorecards";
 import "./gallery.css";
 import "./gallery-admin.css";
@@ -17,7 +19,7 @@ import RinkUsage from "./rink-usage";
 import EmpireIntro from "./empire-intro";
 import AdminAccessTool from "./admin-access-tool";
 import type { AdminSection } from "../lib/empire-admin-access";
-import { ADMIN_SECTION_LABELS } from "../lib/empire-admin-sections";
+import { ADMIN_SECTIONS } from "../lib/empire-admin-sections";
 import DirectoryEmail from "./directory-email";
 import { directorySearch as matchesDirectorySearch } from "../lib/directory-search";
 import { pagePaths } from "./site-pages";
@@ -34,7 +36,6 @@ import {
 
 type Access = "member" | "admin";
 type AdminTab =
-  | "overview"
   | "members"
   | "competitions"
   | "bookings"
@@ -46,6 +47,7 @@ type AdminTab =
   | "gallery"
   | "sponsors"
   | "documents"
+  | "notices"
   | "security"
   | "admin-access"
   | "champions";
@@ -75,16 +77,6 @@ type Fixture = {
   rinkCount: number;
   rinks: number[];
   result: string;
-};
-type Sponsor = {
-  id?: number;
-  name: string;
-  tier: string;
-  strapline: string;
-  image: string;
-  website: string;
-  linkLabel: string;
-  note?: string;
 };
 type FixtureImportRow = {
   date: string;
@@ -229,7 +221,7 @@ function openEmpireEnquiry(data: FormData) {
     "",
     `Sent via the ${EMPIRE_CLUB_NAME} website.`,
   ].join("\n");
-  const subject = `Website Enquiry – ${EMPIRE_CLUB_NAME}`;
+  const subject = String(data.get("subject") ?? "").replace(/[\r\n]+/g, " ").trim() || `Website Enquiry – ${EMPIRE_CLUB_NAME}`;
   (window as Window & { websiteUsageTrackGoal?: (goalName: string) => void })
     .websiteUsageTrackGoal?.("email-handoff");
   window.location.href = `mailto:${EMPIRE_CONTACT_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
@@ -547,6 +539,7 @@ export default function ClubPage({ initialPage = "Home", initialGallery = null }
           ))}
         </nav>
         <button className="portal-button" onClick={openPortal}>
+          <img src="/optimized/empire-crest-256.webp" alt="" width={20} height={20} />
           Member Zone
         </button>
       </header>
@@ -790,7 +783,7 @@ function GalleryPage({ initialGallery }: { initialGallery: GalleryAlbum[] | null
         {loadError && <p className="news-load-error">{loadError}</p>}
       </div>
       <div className="wrap gallery-album-list">
-        {selectedAlbum ? <section className="opened-gallery-album"><button className="outline" type="button" onClick={()=>setSelectedAlbumId(null)}>← All albums</button><h2>{selectedAlbum.title}</h2>{selectedAlbum.description&&<p>{selectedAlbum.description}</p>}<div className="gallery-photo-grid">{selectedAlbum.photos.map(photo=><button className="gallery-photo" key={photo.id} type="button" onClick={()=>setSelectedPhoto({album:selectedAlbum,photo})} aria-label={`Open ${photo.fileName} from ${selectedAlbum.title}`}><img src={photo.imageUrl} alt={`${selectedAlbum.title} – Empire Bowls Club`} loading="lazy" decoding="async"/></button>)}</div>{!selectedAlbum.photos.length&&<p>No photos in this album yet.</p>}</section> : albums?.length ? <div className="gallery-cover-grid">{albums.map(album=><button type="button" className="gallery-cover-card" key={album.id} onClick={()=>setSelectedAlbumId(album.id)} aria-label={`View ${album.title}, ${album.photos.length} photos`}>{album.photos[0]?<img src={album.photos[0].imageUrl} alt={`${album.title} – Empire Bowls Club`} loading="lazy" decoding="async"/>:<span className="gallery-cover-placeholder">Photos coming soon</span>}<span className="gallery-cover-copy"><b>{album.title}</b>{album.description&&<span>{album.description}</span>}<small>{album.photos.length} {album.photos.length===1?'photo':'photos'} · View album →</small></span></button>)}</div> : albums!==null ? <div className="gallery-empty"><h2>The gallery is ready.</h2><p>Photos from the club will be shared here soon.</p></div> : !loadError?<p>Loading the gallery…</p>:null}
+        {selectedAlbum ? <section className="opened-gallery-album"><button className="outline" type="button" onClick={()=>setSelectedAlbumId(null)}>← All albums</button><h2>{selectedAlbum.title}</h2>{selectedAlbum.eventDate && <p><time dateTime={selectedAlbum.eventDate}>{displayDate(selectedAlbum.eventDate)}</time></p>}{selectedAlbum.description&&<p>{selectedAlbum.description}</p>}<div className="gallery-photo-grid">{selectedAlbum.photos.map(photo=><button className="gallery-photo" key={photo.id} type="button" onClick={()=>setSelectedPhoto({album:selectedAlbum,photo})} aria-label={`Open ${photo.fileName} from ${selectedAlbum.title}`}><img src={photo.imageUrl} alt={`${selectedAlbum.title} – Empire Bowls Club`} loading="lazy" decoding="async"/></button>)}</div>{!selectedAlbum.photos.length&&<p>No photos in this album yet.</p>}</section> : albums?.length ? <div className="gallery-cover-grid">{albums.map(album=><button type="button" className="gallery-cover-card" key={album.id} onClick={()=>setSelectedAlbumId(album.id)} aria-label={`View ${album.title}, ${album.photos.length} photos`}>{album.photos[0]?<img src={album.photos[0].imageUrl} alt={`${album.title} – Empire Bowls Club`} loading="lazy" decoding="async"/>:<span className="gallery-cover-placeholder">Photos coming soon</span>}<span className="gallery-cover-copy"><b>{album.title}</b>{album.eventDate && <time dateTime={album.eventDate}>{displayDate(album.eventDate)}</time>}{album.description&&<span>{album.description}</span>}<small>{album.photos.length} {album.photos.length===1?'photo':'photos'} · View album →</small></span></button>)}</div> : albums!==null ? <div className="gallery-empty"><h2>The gallery is ready.</h2><p>Photos from the club will be shared here soon.</p></div> : !loadError?<p>Loading the gallery…</p>:null}
       </div>
       {selectedPhoto && (
         <div className="gallery-lightbox" role="dialog" aria-modal="true" aria-label={`${selectedPhoto.album.title} photo`} onClick={() => setSelectedPhoto(null)}>
@@ -946,35 +939,12 @@ function HomePage({
           </div>
         </div>
       </section>
+      <SponsorStrip />
     </>
   );
 }
 function SponsorsPage() {
-  const [managedSponsors, setManagedSponsors] = useState<Sponsor[]>([]);
-  useEffect(() => {
-    void fetch("/api/empire/sponsors")
-      .then((response) => (response.ok ? response.json() : { sponsors: [] }))
-      .then((result) =>
-        setManagedSponsors(
-          (result.sponsors ?? []).map((sponsor: {
-            id: number;
-            title: string;
-            description: string;
-            logoUrl: string;
-            website: string;
-          }) => ({
-            id: sponsor.id,
-            name: sponsor.title,
-            tier: "Empire club sponsor",
-            strapline: sponsor.description,
-            image: sponsor.logoUrl,
-            website: sponsor.website,
-            linkLabel: "Visit website",
-          })),
-        ),
-      );
-  }, []);
-  const allSponsors = managedSponsors;
+  const allSponsors = usePublishedSponsors();
   return (
     <section className="sponsors-page">
       <span className="peacock-tail-pattern peacock-tail-pattern-sponsors" aria-hidden="true" />
@@ -1001,45 +971,37 @@ function SponsorsPage() {
         </div>
       </div>
       <div className="wrap sponsor-grid">
-        {allSponsors.map((sponsor, index) => (
-          <article className="sponsor-card" key={sponsor.id ?? sponsor.name}>
-            <div className="sponsor-card-topline">
-              <span className="sponsor-tier">{sponsor.tier}</span>
-              <span className="sponsor-number">{String(index + 1).padStart(2, "0")}</span>
-            </div>
-            <a
-              href={sponsor.website}
-              target="_blank"
-              rel="noreferrer"
-              aria-label={`${sponsor.name} website (opens in a new tab)`}
-            >
-              <img
-                src={sponsor.image}
-                srcSet={sponsor.image.startsWith("/optimized/sponsors/") ? `${sponsor.image.replace(".webp", "-640.webp")} 640w, ${sponsor.image} 1200w` : undefined}
-                alt={`${sponsor.name} logo`}
-                sizes="(max-width: 680px) 80vw, 360px"
-                loading="lazy"
-                decoding="async"
-              />
-              <span>
-                Visit website <b>↗</b>
-              </span>
-            </a>
-            <div className="sponsor-card-copy">
-              <h2>{sponsor.name}</h2>
-              <p>{sponsor.strapline}</p>
-              {sponsor.note && <small>{sponsor.note}</small>}
-              <a
-                className="sponsor-link"
-                href={sponsor.website}
-                target="_blank"
-                rel="noreferrer"
-              >
-                {sponsor.linkLabel} <span>↗</span>
-              </a>
-            </div>
-          </article>
-        ))}
+        {allSponsors.map((sponsor) => {
+          const logo = sponsor.logoUrl && (
+            <img
+              src={sponsor.logoUrl}
+              srcSet={sponsor.logoUrl.startsWith("/optimized/sponsors/") ? `${sponsor.logoUrl.replace(".webp", "-640.webp")} 640w, ${sponsor.logoUrl} 1200w` : undefined}
+              alt={`${sponsor.title} logo`}
+              sizes="(max-width: 680px) 80vw, 360px"
+              loading="lazy"
+              decoding="async"
+            />
+          );
+          return (
+            <article className="sponsor-card" key={sponsor.id}>
+              {logo && (sponsor.website ? (
+                <a href={sponsor.website} target="_blank" rel="noopener noreferrer"
+                  aria-label={`${sponsor.title} website (opens in a new tab)`}>
+                  {logo}<span>Visit website <b>↗</b></span>
+                </a>
+              ) : <div className="sponsor-unlinked-logo">{logo}</div>)}
+              <div className="sponsor-card-copy">
+                <h2>{sponsor.title}</h2>
+                <p>{sponsor.description}</p>
+                {sponsor.website && (
+                  <a className="sponsor-link" href={sponsor.website} target="_blank" rel="noopener noreferrer">
+                    Visit website <span>↗</span>
+                  </a>
+                )}
+              </div>
+            </article>
+          );
+        })}
       </div>
       <div className="sponsors-thanks">
         <div className="wrap">
@@ -1914,8 +1876,19 @@ function ContactPage() {
   const [sent, setSent] = useState(false);
   const submitContact = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    openEmpireEnquiry(new FormData(event.currentTarget));
-    event.currentTarget.reset();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    for (const name of ["name", "subject", "message"]) {
+      if (String(data.get(name) ?? "").trim()) continue;
+      const field = form.elements.namedItem(name);
+      if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) {
+        field.setCustomValidity("Enter a value for this field.");
+        field.reportValidity();
+      }
+      return;
+    }
+    openEmpireEnquiry(data);
+    form.reset();
     setSent(true);
   };
   return (
@@ -1951,7 +1924,11 @@ function ContactPage() {
             </a>
           </div>
         </div>
-        <form className="contact-form" onSubmit={submitContact} data-usage-goal="email-handoff" data-usage-ignore="true">
+        <form className="contact-form" onSubmit={submitContact} onInput={(event) => {
+          if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) {
+            event.target.setCustomValidity("");
+          }
+        }} data-usage-goal="email-handoff" data-usage-ignore="true">
           <p className="eyebrow">Send an enquiry</p>
           <h2>Talk to the club.</h2>
           <p className="form-intro">
@@ -1969,6 +1946,10 @@ function ContactPage() {
           <label>
             Phone <span>(optional)</span>
             <input name="phone" type="tel" maxLength={40} />
+          </label>
+          <label>
+            Subject
+            <input name="subject" required maxLength={160} />
           </label>
           <label>
             How can we help?
@@ -3911,12 +3892,8 @@ function AdminGalleryPanel({
     const originals = Array.from(new FormData(form).getAll("photos")).filter(
       (value): value is File => value instanceof File && value.size > 0,
     );
-    if (!originals.length) {
-      setError("Choose at least one photo for the album.");
-      return;
-    }
     if (originals.length > 24) {
-      setError("Please upload no more than 24 photos in one album.");
+      setError("Please upload up to 24 photos at a time.");
       return;
     }
     setSaving(true);
@@ -3925,7 +3902,7 @@ function AdminGalleryPanel({
     try {
       const converted: File[] = [];
       for (const original of originals) converted.push(await convertToGalleryWebp(original));
-      const batches = splitGalleryPhotos(converted);
+      const batches = converted.length ? splitGalleryPhotos(converted) : [[]];
       const sourceData = new FormData(form);
       const title = String(sourceData.get("title") ?? "");
       const description = String(sourceData.get("description") ?? "");
@@ -3935,6 +3912,7 @@ function AdminGalleryPanel({
         if (batchIndex === 0) {
           data.set("title", title);
           data.set("description", description);
+          data.set("eventDate", String(sourceData.get("eventDate") ?? ""));
         } else if (albumId !== null) {
           data.set("albumId", String(albumId));
         }
@@ -4032,6 +4010,29 @@ function AdminGalleryPanel({
       notifyEmpireDataUpdated();onMessage("Photos added to the gallery.");
     }catch(e){setError(e instanceof Error?e.message:"The photos could not be added.");}finally{input.value="";setSaving(false);}
   };
+  const moveAlbum = async (index: number, offset: number) => {
+    const previousAlbumIds = albums.map((album) => album.id);
+    const albumIds = [...previousAlbumIds];
+    [albumIds[index], albumIds[index + offset]] = [albumIds[index + offset], albumIds[index]];
+    setSaving(true);
+    setError("");
+    try {
+      const response = await fetch("/api/empire/gallery", {
+        method: "PATCH",
+        headers: { ...apiHeaders("admin", password), "content-type": "application/json" },
+        body: JSON.stringify({ action: "album-order", albumIds, previousAlbumIds }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "The album order could not be saved.");
+      onChange(data.albums);
+      onMessage("The public gallery album order has been saved.");
+      notifyEmpireDataUpdated();
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "The album order could not be saved.");
+    } finally {
+      setSaving(false);
+    }
+  };
   return (
     <div className="gallery-admin-stack">
       <form className="admin-card gallery-upload-form" onSubmit={upload}>
@@ -4040,18 +4041,36 @@ function AdminGalleryPanel({
         <p className="admin-panel-help">JPG and PNG photos are converted to high-quality WebP before upload. Large photos are sized for fast viewing while keeping a crisp image. Bigger albums are uploaded in safe batches automatically.</p>
         <label>Album title<input name="title" required maxLength={160} placeholder="e.g. 2026 Open Day" /></label>
         <label>Short description <span className="optional-label">(optional)</span><textarea name="description" maxLength={500} placeholder="A little about the day or occasion" /></label>
-        <label>Choose photos<input name="photos" type="file" required multiple accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" /><small>Up to 24 photos at a time. Each photo is converted to WebP before upload and can be up to 15MB.</small></label>
+        <label>Event date <span>(optional)</span><input name="eventDate" type="date" /></label>
+        <label>Choose photos <span>(optional)</span><input name="photos" type="file" multiple accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" /><small>Up to 24 photos at a time. Each photo is converted to WebP before upload and can be up to 15MB.</small></label>
         {error && <Status type="error" message={error} />}
         <button className="primary" type="submit" disabled={saving}>{saving ? "Preparing and publishing photos…" : "Publish photo album"}</button>
       </form>
       <section className="admin-card gallery-admin-albums">
         <p className="eyebrow">Published albums</p>
         <h2>Gallery management</h2>
-        {albums.length ? <div className="admin-files-list">{albums.map((album) => (
+        {albums.length ? <div className="admin-files-list">{albums.map((album, albumIndex) => (
           <article className="gallery-admin-album" key={album.id}>
             <div className="gallery-admin-album-heading">
               <div><b>{album.title}</b><span>{album.photos.length} {album.photos.length === 1 ? "photo" : "photos"}</span>{album.description && <small>{album.description}</small>}</div>
-              <button type="button" disabled={saving} onClick={()=>{const title=window.prompt("Album title",album.title);if(title?.trim())void updateAlbum(album,{action:"edit",title,description:album.description})}}>Edit album</button><label>Add photos<input type="file" multiple accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" disabled={saving} onChange={event=>void addPhotos(album,event)}/></label><button className="remove-member" type="button" disabled={removingId !== null} onClick={() => void remove(album)}>{removingId === `album-${album.id}` ? "Deleting…" : "Delete album"}</button>
+              <div className="album-order-controls" aria-label={`Order for ${album.title}`}>
+                <button type="button" disabled={saving || albumIndex === 0} onClick={() => void moveAlbum(albumIndex, -1)}>Move album earlier</button>
+                <button type="button" disabled={saving || albumIndex === albums.length - 1} onClick={() => void moveAlbum(albumIndex, 1)}>Move album later</button>
+              </div>
+              <details className="album-details-editor">
+                <summary>Edit album</summary>
+                <form onSubmit={(event) => {
+                  event.preventDefault();
+                  const data = Object.fromEntries(new FormData(event.currentTarget));
+                  void updateAlbum(album, { action: "edit", ...data });
+                }}>
+                  <label>Album title<input name="title" defaultValue={album.title} required maxLength={160} /></label>
+                  <label>Description<textarea name="description" defaultValue={album.description} maxLength={500} /></label>
+                  <label>Event date<input name="eventDate" type="date" defaultValue={album.eventDate} /></label>
+                  <button type="submit" disabled={saving}>Save album details</button>
+                </form>
+              </details>
+              <label>Add photos<input type="file" multiple accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" disabled={saving} onChange={event=>void addPhotos(album,event)}/></label><button className="remove-member" type="button" disabled={removingId !== null} onClick={() => void remove(album)}>{removingId === `album-${album.id}` ? "Deleting…" : "Delete album"}</button>
             </div>
             <div className="gallery-admin-photo-grid" aria-label={`${album.title} photos`}>
               {album.photos.map((photo, index) => (
@@ -4734,7 +4753,7 @@ function SponsorAdminPanel({
     <section className="admin-card sponsor-admin" aria-labelledby="sponsor-admin-heading">
       <p className="eyebrow">Sponsors</p>
       <h2 id="sponsor-admin-heading">Add a sponsor</h2>
-      <p className="form-help">Add a logo, short description and website. It will appear on the public Sponsors page immediately after publishing.</p>
+      <p className="form-help">Add a sponsor name and short description. A logo and website are optional. Sponsors appear on the public site as soon as they are saved.</p>
       <form onSubmit={addSponsor}>
         <label>
           Sponsor name
@@ -4745,12 +4764,12 @@ function SponsorAdminPanel({
           <textarea name="description" required maxLength={500} disabled={busy} />
         </label>
         <label>
-          Website address
-          <input name="website" type="url" placeholder="https://example.com" required maxLength={300} disabled={busy} />
+          Website address <span>(optional)</span>
+          <input name="website" type="url" placeholder="https://example.com" maxLength={300} disabled={busy} />
         </label>
         <label>
-          Sponsor logo
-          <input name="logo" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" required disabled={busy} />
+          Sponsor logo <span>(optional)</span>
+          <input name="logo" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" disabled={busy} />
         </label>
         <button className="primary" type="submit" disabled={busy}>{busy ? "Adding sponsor…" : "Add sponsor"}</button>
       </form>
@@ -4759,11 +4778,11 @@ function SponsorAdminPanel({
         <h3>{sponsors.length ? "All club sponsors" : "No sponsors yet"}</h3>
         {sponsors.map((sponsor) => (
           <article key={sponsor.id}>
-            <img src={sponsor.logoUrl} alt="" />
+            {sponsor.logoUrl ? <img src={sponsor.logoUrl} alt="" /> : <span aria-hidden="true" />}
             <div>
               <b>{sponsor.title}</b>
               <span>{sponsor.description}</span>
-              <a href={sponsor.website} target="_blank" rel="noreferrer">Open website ↗</a>
+              {sponsor.website && <a href={sponsor.website} target="_blank" rel="noopener noreferrer">Open website ↗</a>}
             </div>
             <button type="button" onClick={() => void removeSponsor(sponsor)}>Delete sponsor</button>
           </article>
@@ -4962,14 +4981,15 @@ function AdminCommitteePanel({
   password: string;
 }) {
   const [editing, setEditing] = useState<number | null>(null);
-  const [draft, setDraft] = useState({ role: "", name: "", phone: "" });
+  const newOrder = Math.min(members.length + 1, 20);
+  const [draft, setDraft] = useState({ role: "", name: "", phone: "", sortOrder: newOrder });
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const headers = useMemo(() => apiHeaders("admin", password), [password]);
 
   const beginEdit = (member: CommitteeMember) => {
     setEditing(member.id);
-    setDraft({ role: member.role, name: member.name, phone: member.phone });
+    setDraft({ role: member.role, name: member.name, phone: member.phone, sortOrder: member.sortOrder });
     setError("");
   };
 
@@ -4991,7 +5011,7 @@ function AdminCommitteePanel({
       refreshAdminWorkspace(
         "committee",
         id
-          ? `${result.member.name} has been updated on the About Us page.`
+          ? `${result.member.name} has been updated on the Contact page.`
           : `${result.member.name} has been added to the committee list.`,
       );
     } catch {
@@ -5031,7 +5051,7 @@ function AdminCommitteePanel({
         <h2>Manage committee members</h2>
         <p>
           These saved records feed the committee list shown at the bottom of the public Contact page.
-          Update a name, role or contact number here and the public list will use the new details.
+          Update a role, name, public contact number or display order. The lowest order appears first.
         </p>
       </div>
       <form className="admin-card committee-admin-form" onSubmit={(event) => void save(event)}>
@@ -5062,16 +5082,21 @@ function AdminCommitteePanel({
           </label>
         </div>
         <label>
-          Contact number
+          Public contact number <span>(optional)</span>
           <input
             value={editing === null ? draft.phone : ""}
             onChange={(event) => setDraft({ ...draft, phone: event.target.value })}
             type="tel"
             placeholder="e.g. 07872 111577"
-            required
             maxLength={40}
             disabled={editing !== null || busy}
           />
+        </label>
+        <label>
+          Display order (1 is first)
+          <select value={editing === null ? draft.sortOrder : newOrder} disabled={editing !== null || busy} onChange={(event) => setDraft({ ...draft, sortOrder: Number(event.target.value) })}>
+            {Array.from({ length: 20 }, (_, index) => <option key={index + 1}>{index + 1}</option>)}
+          </select>
         </label>
         <button className="primary" type="submit" disabled={editing !== null || busy}>
           Add to committee
@@ -5081,7 +5106,7 @@ function AdminCommitteePanel({
       <div className="committee-admin-list">
         <div className="committee-admin-list-heading">
           <div>
-            <p className="eyebrow">Currently shown on About Us</p>
+            <p className="eyebrow">Currently shown on Contact</p>
             <h3>{members.length ? `${members.length} committee records` : "No committee members yet"}</h3>
           </div>
           <span>Changes are saved to the public committee list.</span>
@@ -5101,19 +5126,28 @@ function AdminCommitteePanel({
                       <input value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} required maxLength={120} disabled={busy} />
                     </label>
                     <label>
-                      Contact number
-                      <input value={draft.phone} onChange={(event) => setDraft({ ...draft, phone: event.target.value })} type="tel" required maxLength={40} disabled={busy} />
+                      Public contact number <span>(optional)</span>
+                      <input value={draft.phone} onChange={(event) => setDraft({ ...draft, phone: event.target.value })} type="tel" maxLength={40} disabled={busy} />
+                    </label>
+                    <label>
+                      Display order (1 is first)
+                      <select value={draft.sortOrder} disabled={busy} onChange={(event) => setDraft({ ...draft, sortOrder: Number(event.target.value) })}>
+                        {(member.sortOrder < 1 || member.sortOrder > 20) &&
+                          <option value={member.sortOrder}>Keep existing order ({member.sortOrder})</option>}
+                        {Array.from({ length: 20 }, (_, index) => <option key={index + 1}>{index + 1}</option>)}
+                      </select>
                     </label>
                     <div className="committee-admin-actions">
                       <button className="primary" type="submit" disabled={busy}>Save changes</button>
-                      <button className="text-button" type="button" onClick={() => { setEditing(null); setDraft({ role: "", name: "", phone: "" }); }} disabled={busy}>Cancel</button>
+                      <button className="text-button" type="button" onClick={() => { setEditing(null); setDraft({ role: "", name: "", phone: "", sortOrder: newOrder }); }} disabled={busy}>Cancel</button>
                     </div>
                   </form>
                 ) : (
                   <>
                     <b>{member.role}</b>
                     <strong>{member.name}</strong>
-                    <a href={`tel:${member.phone.replaceAll(" ", "")}`}>{member.phone}</a>
+                    {member.phone && <a href={`tel:${member.phone.replaceAll(" ", "")}`}>{member.phone}</a>}
+                    <small>Display order {member.sortOrder}</small>
                     <div className="committee-admin-actions">
                       <button className="edit-member" type="button" onClick={() => beginEdit(member)} disabled={busy}>Edit</button>
                       <button className="remove-member" type="button" onClick={() => void remove(member)} disabled={busy}>Remove</button>
@@ -5161,7 +5195,6 @@ function AdminZone({
         EMPIRE_ADMIN_FLASH_MESSAGE_KEY,
       );
       if (
-        storedTab === "overview" ||
         storedTab === "members" ||
         storedTab === "competitions" ||
         storedTab === "bookings" ||
@@ -5173,6 +5206,7 @@ function AdminZone({
         storedTab === "gallery" ||
         storedTab === "sponsors" ||
         storedTab === "documents" ||
+        storedTab === "notices" ||
         storedTab === "security"
       ) {
         setActiveTab(storedTab);
@@ -5227,27 +5261,19 @@ function AdminZone({
         : "",
     );
   }, [headers,sections]);
-  const adminTabs: Array<{ id: AdminTab; label: string; count?: number }> = [
-    { id: "overview", label: "Overview" },
-    { id: "members", label: "Members", count: members.length },
-    { id: "competitions", label: "Competitions" },
-    { id: "bookings", label: "Bookings" },
-    { id: "committee", label: "Committee", count: committeeMembers.length },
-    { id: "team-sheets", label: "Team sheets", count: teamSheets.length },
-    { id: "fixtures", label: "Fixtures" },
-    { id: "player-signups", label: "Player sign-ups" },
-    { id: "news", label: "News" },
-    { id: "gallery", label: "Gallery", count: galleryAlbums.length },
-    { id: "sponsors", label: "Sponsors" },
-    {
-      id: "documents",
-      label: "Documents",
-      count: files.filter((file) => file.category === "club_document").length,
-    },
-    { id: "security", label: "Security" },
-    { id: "admin-access", label: "Admin Access" },
-    { id: "champions", label: "Club champions" },
-  ].filter(tab=>!sections || sections.includes(tab.id as AdminSection)).map(tab=>({...tab,label:ADMIN_SECTION_LABELS[tab.id as AdminSection] ?? tab.label})) as Array<{id:AdminTab;label:string;count?:number}>;
+  const sectionCounts: Partial<Record<AdminSection, number>> = {
+    members: members.filter((member) => member.loginCodeStatus !== "not-issued").length,
+    committee: committeeMembers.length,
+    "team-sheets": teamSheets.length,
+    gallery: galleryAlbums.length,
+    documents: files.filter((file) => file.category === "club_document").length,
+  };
+  const adminTabs: Array<{ id: AdminTab; label: string; count?: number }> = ADMIN_SECTIONS
+    .filter(([id]) => !sections || sections.includes(id))
+    .map(([id, label]) => ({ id, label, count: sectionCounts[id] }));
+  if (!sections) {
+    adminTabs.push({ id: "security", label: "Security" }, { id: "admin-access", label: "Admin Access" });
+  }
   useEffect(()=>{if(sections?.length && !sections.includes(activeTab as AdminSection)){const timer=window.setTimeout(()=>setActiveTab(sections[0]),0);return()=>window.clearTimeout(timer)}},[activeTab,sections]);
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -5366,22 +5392,17 @@ function AdminZone({
           Leave area
         </button>
       </div>
-      {!sections && <section className="admin-summary">
-        <article>
-          <span>Members</span>
-          <b>{members.length}</b>
-        </article>
-        <article>
-          <span>Team sheets</span>
-          <b>{teamSheets.length}</b>
-        </article>
-        <article>
-          <span>Club documents</span>
-          <b>
-            {files.filter((file) => file.category === "club_document").length}
-          </b>
-        </article>
-      </section>}
+      {(!sections || sections.includes("members")) && (
+        <section className="admin-summary" aria-label="Membership totals">
+          {[
+            ["Active members", sectionCounts.members],
+            ["Full members", members.filter((member) => member.loginCodeStatus !== "not-issued" && member.membershipType === "Full member").length],
+            ["Social members", members.filter((member) => member.loginCodeStatus !== "not-issued" && member.membershipType === "Social member").length],
+          ].map(([label, total]) => (
+            <article key={label}><span>{label}</span><b>{total}</b></article>
+          ))}
+        </section>
+      )}
       {activeTab === "admin-access" && !sections && <AdminAccessTool />}
       {activeTab === "champions" && (!sections || sections.includes("champions")) && <ClubChampions admin />}
       <div className="admin-tabs">
@@ -5402,23 +5423,6 @@ function AdminZone({
             </button>
           ))}
         </div>
-
-        {activeTab === "overview" && (
-        <section
-          className="admin-tab-panel admin-overview-panel"
-          id="admin-panel-overview"
-          role="tabpanel"
-          aria-labelledby="admin-tab-overview"
-          hidden={activeTab !== "overview"}
-        >
-          <p className="eyebrow">Admin navigation</p>
-          <h2>Choose what you want to update.</h2>
-          <p>
-            Use the tabs above to manage one part of the club website at a time.
-            Your changes will continue to appear in the relevant public or members area.
-          </p>
-        </section>
-        )}
 
         {activeTab === "members" && (
         <section
@@ -5668,6 +5672,12 @@ function AdminZone({
             }}
           />
         </section>
+        )}
+
+        {activeTab === "notices" && (
+          <section className="admin-tab-panel" id="admin-panel-notices" role="tabpanel" aria-labelledby="admin-tab-notices">
+            <AdminNotices />
+          </section>
         )}
 
         {activeTab === "documents" && (

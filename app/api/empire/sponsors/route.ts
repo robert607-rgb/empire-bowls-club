@@ -37,7 +37,7 @@ function mapSponsor(sponsor: SponsorRow) {
     title: sponsor.title,
     description: sponsor.description,
     website: sponsor.website,
-    logoUrl: `/api/empire/sponsors/logo?id=${sponsor.id}&v=${encodeURIComponent(sponsor.created_at)}`,
+    logoUrl: sponsor.logo_object_key ? `/api/empire/sponsors/logo?id=${sponsor.id}&v=${encodeURIComponent(sponsor.created_at)}` : "",
     createdAt: sponsor.created_at,
   };
 }
@@ -45,9 +45,8 @@ function mapSponsor(sponsor: SponsorRow) {
 function readWebsite(value: FormDataEntryValue | null) {
   const raw = cleanText(value, 300);
   if (!raw) return "";
-  const candidate = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
   try {
-    const url = new URL(candidate);
+    const url = new URL(raw);
     return url.protocol === "https:" || url.protocol === "http:" ? url.href : "";
   } catch {
     return "";
@@ -96,20 +95,27 @@ export async function POST(request: Request) {
     const form = await request.formData();
     const title = cleanText(form.get("title"), 160);
     const description = cleanText(form.get("description"), 500);
-    const website = readWebsite(form.get("website"));
+    const websiteInput = form.get("website");
+    const website = readWebsite(websiteInput);
     const file = readImage(form.get("logo"));
     const image = validatedImage(file);
-    if (!title || !description || !website || !image || !file) {
-      return Response.json(
-        { error: "Add a sponsor name, short description, valid web address and a JPG, PNG or WebP logo (4MB or less)." },
-        { status: 400 },
-      );
+    if (!title || !description) {
+      return Response.json({ error: "Enter a sponsor name and short description." }, { status: 400 });
     }
-    const { BUCKET } = await getRuntimeEnv();
-    if (!BUCKET) return Response.json({ error: "Image storage is not available yet." }, { status: 503 });
-    await BUCKET.put(image.objectKey, toWorkerStream(file.stream()), {
-      httpMetadata: { contentType: image.contentType, contentDisposition: `inline; filename="${image.safeName}"` },
-    });
+    if (cleanText(websiteInput, 300) && !website) {
+      return Response.json({ error: "Enter a valid website address starting with https:// or http://." }, { status: 400 });
+    }
+    if (file && !image) {
+      return Response.json({ error: "Choose a JPG, PNG or WebP logo no larger than 4MB." }, { status: 400 });
+    }
+    const bucket = image ? (await getRuntimeEnv()).BUCKET : undefined;
+    if (image && !bucket) return Response.json({ error: "Image storage is not available yet." }, { status: 503 });
+    if (image && file && bucket) {
+      await bucket.put(image.objectKey, toWorkerStream(file.stream()), {
+        httpMetadata: { contentType: image.contentType, contentDisposition: `inline; filename="${image.safeName}"` },
+      });
+    }
+    const logo = { objectKey: image?.objectKey ?? "", safeName: image?.safeName ?? "", contentType: image?.contentType ?? "" };
     const createdAt = new Date().toISOString();
     try {
       const db = await getEmpireDatabase();
@@ -117,20 +123,20 @@ export async function POST(request: Request) {
         .prepare(
           "INSERT INTO empire_sponsors (title, description, website, logo_object_key, logo_file_name, logo_content_type, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
         )
-        .bind(title, description, website, image.objectKey, image.safeName, image.contentType, createdAt)
+        .bind(title, description, website, logo.objectKey, logo.safeName, logo.contentType, createdAt)
         .run();
       return Response.json(
         {
           sponsor: mapSponsor({
             id: Number(result.meta.last_row_id), title, description, website,
-            logo_object_key: image.objectKey, logo_file_name: image.safeName,
-            logo_content_type: image.contentType, created_at: createdAt,
+            logo_object_key: logo.objectKey, logo_file_name: logo.safeName,
+            logo_content_type: logo.contentType, created_at: createdAt,
           }),
         },
         { status: 201 },
       );
     } catch (error) {
-      try { await BUCKET.delete(image.objectKey); } catch (cleanupError) { console.error("Empire sponsor cleanup failed", cleanupError); }
+      try { if (image && bucket) await bucket.delete(image.objectKey); } catch (cleanupError) { console.error("Empire sponsor cleanup failed", cleanupError); }
       throw error;
     }
   } catch (error) {
@@ -160,7 +166,7 @@ export async function DELETE(request: Request) {
     await db.prepare("DELETE FROM empire_sponsors WHERE id = ?").bind(id).run();
     try {
       const { BUCKET } = await getRuntimeEnv();
-      if (BUCKET) await BUCKET.delete(current.logo_object_key);
+      if (BUCKET && current.logo_object_key) await BUCKET.delete(current.logo_object_key);
     } catch (error) {
       console.error("Empire sponsor cleanup failed", error);
     }

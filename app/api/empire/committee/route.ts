@@ -33,12 +33,18 @@ function readCommitteeMember(input: Record<string, unknown>) {
     role: cleanText(input.role, 160),
     name: cleanText(input.name, 120),
     phone: cleanText(input.phone, 40),
+    sortOrder: input.sortOrder === undefined ? null : Number(input.sortOrder),
   };
 }
 
-function validateCommitteeMember(member: ReturnType<typeof readCommitteeMember>) {
-  if (!member.role || !member.name || !member.phone) {
-    return "Please enter the committee member's role, name and contact number.";
+function validateCommitteeMember(member: ReturnType<typeof readCommitteeMember>, previousOrder?: number) {
+  if (!member.role || !member.name) {
+    return "Enter the committee member’s role and name.";
+  }
+  const order = member.sortOrder;
+  if (order !== null && order !== previousOrder &&
+      (!Number.isInteger(order) || order < 1 || order > 20)) {
+    return "Choose a display order from 1 to 20.";
   }
   return "";
 }
@@ -53,7 +59,7 @@ export async function GET() {
       .all<CommitteeRow>();
     return Response.json(
       { members: (result.results ?? []).map(mapCommitteeMember) },
-      { headers: { "cache-control": "public, max-age=60, s-maxage=300, stale-while-revalidate=86400" } },
+      { headers: { "cache-control": "no-store" } },
     );
   } catch (error) {
     return apiError(error);
@@ -73,12 +79,13 @@ export async function POST(request: Request) {
     const nextOrder = await db
       .prepare("SELECT COALESCE(MAX(sort_order), 0) + 1 AS next_order FROM empire_committee")
       .first<{ next_order: number }>();
+    const sortOrder = member.sortOrder ?? Math.min(Number(nextOrder?.next_order ?? 1), 20);
     const createdAt = new Date().toISOString();
     const result = await db
       .prepare(
         "INSERT INTO empire_committee (role, name, phone, sort_order, created_at) VALUES (?, ?, ?, ?, ?)",
       )
-      .bind(member.role, member.name, member.phone, Number(nextOrder?.next_order ?? 1), createdAt)
+      .bind(member.role, member.name, member.phone, sortOrder, createdAt)
       .run();
     return Response.json(
       {
@@ -87,7 +94,7 @@ export async function POST(request: Request) {
           role: member.role,
           name: member.name,
           phone: member.phone,
-          sort_order: Number(nextOrder?.next_order ?? 1),
+          sort_order: sortOrder,
           created_at: createdAt,
         }),
       },
@@ -110,8 +117,6 @@ export async function PUT(request: Request) {
       return Response.json({ error: "Choose a valid committee member." }, { status: 400 });
     }
     const member = readCommitteeMember(input);
-    const validationError = validateCommitteeMember(member);
-    if (validationError) return Response.json({ error: validationError }, { status: 400 });
     const db = await getEmpireDatabase();
     const current = await db
       .prepare("SELECT id, role, name, phone, sort_order, created_at FROM empire_committee WHERE id = ?")
@@ -120,12 +125,15 @@ export async function PUT(request: Request) {
     if (!current) {
       return Response.json({ error: "That committee member no longer exists." }, { status: 404 });
     }
+    const validationError = validateCommitteeMember(member, current.sort_order);
+    if (validationError) return Response.json({ error: validationError }, { status: 400 });
+    const sortOrder = member.sortOrder ?? current.sort_order;
     await db
-      .prepare("UPDATE empire_committee SET role = ?, name = ?, phone = ? WHERE id = ?")
-      .bind(member.role, member.name, member.phone, id)
+      .prepare("UPDATE empire_committee SET role = ?, name = ?, phone = ?, sort_order = ? WHERE id = ?")
+      .bind(member.role, member.name, member.phone, sortOrder, id)
       .run();
     return Response.json({
-      member: mapCommitteeMember({ ...current, ...member }),
+      member: mapCommitteeMember({ ...current, ...member, sort_order: sortOrder }),
     });
   } catch (error) {
     return apiError(error);

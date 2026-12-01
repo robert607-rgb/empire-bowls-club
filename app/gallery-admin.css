@@ -76,3 +76,7 @@
     height: 100px;
   }
 }
+
+.album-order-controls { display: flex; flex-wrap: wrap; gap: 8px; }
+.album-details-editor summary { display: block; padding: 8px; color: var(--navy); font-weight: 700; }
+.album-details-editor form { display: grid; gap: 8px; }

@@ -6,7 +6,7 @@ export type { AdminSection } from './empire-admin-sections';
 export function validSections(value:unknown):value is AdminSection[]{return Array.isArray(value)&&value.length<=ADMIN_SECTIONS.length&&new Set(value).size===value.length&&value.every(v=>ADMIN_SECTIONS.some(([id])=>id===v));}
 export function requestSection(request:Request):AdminSection|null{
  const name=new URL(request.url).pathname.split('/')[3];
- const map:Record<string,AdminSection>={members:'members',bookings:'bookings','rink-usage':'bookings',fixtures:'fixtures','player-requests':'player-signups','team-sheets':'team-sheets',competitions:'competitions',news:'news',gallery:'gallery',uploads:'documents',committee:'committee',sponsors:'sponsors',champions:'champions'};
+ const map:Record<string,AdminSection>={members:'members',bookings:'bookings','rink-usage':'bookings',fixtures:'fixtures','player-requests':'player-signups','team-sheets':'team-sheets',competitions:'competitions',news:'news',gallery:'gallery',uploads:'documents',committee:'committee',notices:'notices',sponsors:'sponsors',champions:'champions'};
  return map[name]||null;
 }
 export async function accessReady(db:D1Database){return !!await db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name='empire_admin_access'").first();}
