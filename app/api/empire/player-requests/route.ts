@@ -121,7 +121,9 @@ export async function GET(request: Request) {
       ${admin ? "" : "WHERE p.archived_at IS NULL AND COALESCE(f.fixture_date, p.match_date) >= ? AND (p.fixture_id IS NULL OR (f.id IS NOT NULL AND f.cancelled = 0))"}
       ORDER BY COALESCE(f.fixture_date, p.match_date), p.id`).bind(...(admin ? [] : [today])).all<PlayerRequestRow>()).results;
     const byRequest = new Map<number, Signup[]>();
-    const signups = (await db.prepare("SELECT request_id, member_id, member_name FROM empire_player_signups ORDER BY rowid").all<Signup>()).results;
+    const signups = rows.length ? (await db.prepare(
+      "SELECT request_id, member_id, member_name FROM empire_player_signups WHERE request_id IN (SELECT value FROM json_each(?)) ORDER BY rowid"
+    ).bind(JSON.stringify(rows.map(row => row.id))).all<Signup>()).results : [];
     for (const signup of signups) {
       const list = byRequest.get(signup.request_id) ?? [];
       list.push(signup);

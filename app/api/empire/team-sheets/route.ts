@@ -91,24 +91,9 @@ function validateDetails(details: ReturnType<typeof readDetails>) {
   return "";
 }
 
-async function mapSheet(
-  db: Awaited<ReturnType<typeof getEmpireDatabase>>,
-  row: TeamSheetRow,
-  admin = false,
-) {
+function mapSheet(row: TeamSheetRow, names: Map<number, string>, admin = false) {
   const stored = parseRoster(row.rinks_json);
   const rinks = readRinks(stored.rinks);
-  const ids = [...new Set([...rinks.flatMap((rink) => rink.memberIds.filter(id => id > 0)), ...stored.reserveIds])];
-  const members = ids.length
-    ? await db
-        .prepare(`SELECT id, name FROM empire_members WHERE id IN (${ids.map(() => "?").join(", ")})`)
-        .bind(...ids)
-        .all<MemberRow>()
-    : { results: [] as MemberRow[] };
-  const memberRows = (members.results ?? []) as MemberRow[];
-  const names = new Map(
-    memberRows.map((member: MemberRow) => [member.id, member.name]),
-  );
   const expired = row.match_date < clubToday();
   const nameFor = (id: number) => ((row.archived || expired) ? stored.names?.[id] : undefined)
     ?? names.get(id) ?? stored.names?.[id] ?? "Former member";
@@ -162,14 +147,19 @@ export async function GET(request: Request) {
           ORDER BY match_date DESC, s.id DESC`,
       )
       .bind(...(admin ? [] : [clubToday()])).all<TeamSheetRow>();
+    const ids = new Set<number>();
+    for (const row of result.results) {
+      const roster = parseRoster(row.rinks_json);
+      for (const rink of readRinks(roster.rinks)) {
+        for (const id of rink.memberIds) if (id > 0) ids.add(id);
+      }
+      for (const id of roster.reserveIds) if (id > 0) ids.add(id);
+    }
+    const members = ids.size ? (await db.prepare("SELECT id, name FROM empire_members WHERE id IN (SELECT value FROM json_each(?))")
+      .bind(JSON.stringify([...ids])).all<MemberRow>()).results : [];
+    const names = new Map(members.map(member => [member.id, member.name]));
     return Response.json(
-      {
-        sheets: await Promise.all(
-          ((result.results ?? []) as TeamSheetRow[]).map((row: TeamSheetRow) =>
-            mapSheet(db, row, admin),
-          ),
-        ),
-      },
+      { sheets: result.results.map(row => mapSheet(row, names, admin)) },
       { headers: { "cache-control": "private, no-store", vary: "Cookie", "x-robots-tag": "noindex" } },
     );
   } catch (error) {
@@ -231,7 +221,7 @@ export async function POST(request: Request) {
     const validationError = validateDetails(details);
     if (validationError) return Response.json({ error: validationError }, { status: 400 });
     const memberIds = [...details.rinks.flatMap(rink => rink.memberIds.filter(id => id > 0)), ...details.reserveIds];
-    const names: Record<number, string> = {};
+    const names = new Map<number, string>();
     if (memberIds.length) {
       const members = await db
         .prepare(`SELECT m.id, m.name FROM empire_members m WHERE m.id IN (${memberIds.map(() => "?").join(", ")}) AND ${playingMemberSql("m")}`)
@@ -240,10 +230,10 @@ export async function POST(request: Request) {
       if ((members.results ?? []).length !== memberIds.length) {
         return Response.json({ error: "One or more selected members are no longer in the directory." }, { status: 400 });
       }
-      for (const member of members.results) names[member.id] = member.name;
+      for (const member of members.results) names.set(member.id, member.name);
     }
     const { opponent, competition, matchDate, rinkCount, rinks, reserveIds, startTime, venue, fixtureId, draft } = details;
-    const roster = JSON.stringify({ rinks, reserveIds, startTime, venue, fixtureId, draft, names, revision: crypto.randomUUID() });
+    const roster = JSON.stringify({ rinks, reserveIds, startTime, venue, fixtureId, draft, names: Object.fromEntries(names), revision: crypto.randomUUID() });
     const fixtureGuard = fixtureId === null ? "1 = 1" : "EXISTS (SELECT 1 FROM empire_fixtures WHERE id = ? AND revision = ? AND cancelled = 0)";
     const fixtureBindings = fixtureId === null ? [] : [fixtureId, fixtureRevision];
     const rosterGuard = `(SELECT COUNT(*) FROM empire_members m WHERE m.id IN (SELECT value FROM json_each(?))
@@ -263,7 +253,7 @@ export async function POST(request: Request) {
         .bind(...fields, id, input.revision, id, ...fixtureBindings, ...rosterBindings).run();
       if (!result.meta.changes) return Response.json({ error: "The team sheet changed. Reload it before saving." }, { status: 409 });
       const row: TeamSheetRow = { id, opponent, competition, match_date: matchDate, rink_count: rinkCount, rinks_json: roster, created_at: previous.created_at };
-      return Response.json({ sheet: await mapSheet(db, row, true) });
+      return Response.json({ sheet: mapSheet(row, names, true) });
     }
     const createdAt = new Date().toISOString();
     const result = await db
@@ -273,7 +263,7 @@ export async function POST(request: Request) {
       .run();
     if (!result.meta.changes) return Response.json({ error: "The fixture changed. Reload it before saving." }, { status: 409 });
     const row: TeamSheetRow = { id: Number(result.meta.last_row_id), opponent, competition, match_date: matchDate, rink_count: rinkCount, rinks_json: roster, created_at: createdAt };
-    return Response.json({ sheet: await mapSheet(db, row, true) }, { status: 201 });
+    return Response.json({ sheet: mapSheet(row, names, true) }, { status: 201 });
   } catch (error) {
     return apiError(error);
   }

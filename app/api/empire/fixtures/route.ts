@@ -94,7 +94,8 @@ function readFixture(value: unknown, previous?: FixtureRow): FixtureDetails | nu
   const time = input.time === undefined ? previous?.start_time ?? "" : cleanText(input.time, 40);
   const opponent = input.opponent === undefined ? previous?.opponent ?? "" : cleanText(input.opponent, 160);
   const competition = input.competition === undefined ? previous?.competition ?? "" : cleanText(input.competition, 160);
-  const venue = input.venue === undefined ? previous?.venue ?? "" : cleanText(input.venue, 80);
+  const venueInput = input.venue === undefined ? previous?.venue ?? "" : cleanText(input.venue, 80);
+  const venue = ["Home", "Away", "Home & Away"].find(location => location.toLowerCase() === venueInput.toLowerCase()) ?? venueInput;
   const rinks = readRinks(input.rinks === undefined && previous ? storedRinks(previous.rinks_json) : input.rinks);
   const result = input.result === undefined ? previous?.result_text ?? "" : cleanText(input.result, 120);
   const slot = venue === "Away" ? "" : fixtureSlot(time);
