@@ -1,11 +1,91 @@
-import {getEmpireDatabase,getEmpireSession,unauthorized,apiError} from '../_server';
-import {rinkUsage} from '../../../../lib/rink-usage';
-export async function GET(request:Request){
- try{const session=await getEmpireSession(request);if(!session)return unauthorized();if(session.access!=='admin')return Response.json({error:'Administrator access required.'},{status:403});
- const day=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/London',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()),week=new Date(day+'T00:00:00Z');week.setUTCDate(week.getUTCDate()-6);const start=[day.slice(0,4)+'-01-01',week.toISOString().slice(0,10)].sort()[0],db=await getEmpireDatabase();
- const found=await db.prepare('SELECT booking_date,rink_number,time_slot FROM empire_bookings WHERE booking_date BETWEEN ? AND ?').bind(start,day).all<{booking_date:string;rink_number:number;time_slot:string}>();
- const bookings=(found.results||[]).map(row=>{const [a,b]=row.time_slot.split('–');const minute=(v:string)=>Number(v.slice(0,2))*60+Number(v.slice(3,5));return {booking_date:row.booking_date,rink:row.rink_number,booking_time:a,duration_minutes:minute(b)-minute(a)}});
- const closures=[];for(let date=new Date(start+'T00:00:00Z');date.toISOString().slice(0,10)<=day;date.setUTCDate(date.getUTCDate()+1))if(date.getUTCDay()===5)for(let rink=1;rink<=6;rink++)closures.push({booking_date:date.toISOString().slice(0,10),rink,booking_time:'10:00',duration_minutes:120});
- return Response.json(rinkUsage(day,['10:00–12:00','12:00–14:00','14:00–16:00','16:00–18:00','18:00–21:00'],6,bookings,closures,[]),{headers:{'cache-control':'private, no-store'}});
- }catch(error){return apiError(error)}
+import { clubToday, isClubDate } from "../../../../lib/club-date";
+import { bookingResponseHeaders, describeBooking, isMaintenanceSlot, rinkNumbers, rinkSessions } from "../../../../lib/empire-bookings";
+import { rinkUsage, rinkUsageForPeriod, usagePeriods, usageRange } from "../../../../lib/rink-usage";
+import { apiError, getEmpireDatabase, getEmpireSession, unauthorized } from "../_server";
+
+type UsageBooking = {
+  id: number;
+  booking_date: string;
+  rink_number: number;
+  time_slot: string;
+  booking_name: string;
+  fixture_key: string | null;
+};
+
+function dateString(date: Date) {
+  return date.toISOString().slice(0, 10);
+}
+
+function minutes(time: string) {
+  const [hours, mins] = time.split(":").map(Number);
+  return hours * 60 + mins;
+}
+
+export async function GET(request: Request) {
+  try {
+    const session = await getEmpireSession(request);
+    if (!session) return unauthorized();
+    if (session.access !== "admin") {
+      return Response.json({ error: "Bookings administrator access required." }, { status: 403, headers: bookingResponseHeaders });
+    }
+
+    const parameters = new URL(request.url).searchParams;
+    const requestedPeriod = parameters.get("period");
+    const period = usagePeriods.find(value => value === requestedPeriod);
+    const today = clubToday();
+    const day = parameters.get("date") ?? today;
+    if ((requestedPeriod !== null && !period) || !isClubDate(day)) {
+      return Response.json({ error: "Choose a valid usage period and date." }, { status: 400, headers: bookingResponseHeaders });
+    }
+
+    const firstRecentDay = new Date(today + "T00:00:00Z");
+    firstRecentDay.setUTCDate(firstRecentDay.getUTCDate() - 6);
+    const range = period ? usageRange(day, period) : { start: [today.slice(0, 4) + "-01-01", dateString(firstRecentDay)].sort()[0], end: today };
+    if (!isClubDate(range.start) || !isClubDate(range.end)) {
+      return Response.json({ error: "Choose a date with a valid usage period." }, { status: 400, headers: bookingResponseHeaders });
+    }
+    const db = await getEmpireDatabase();
+    const found = await db.prepare(`SELECT id, booking_date, rink_number, time_slot, booking_name, fixture_key
+      FROM empire_bookings WHERE booking_date BETWEEN ? AND ? ORDER BY booking_date, time_slot, rink_number`)
+      .bind(range.start, range.end).all<UsageBooking>();
+
+    const details = (found.results ?? []).flatMap(row => {
+      if (isMaintenanceSlot(row.booking_date, row.time_slot)) return [];
+      const [startTime, endTime] = row.time_slot.split("–");
+      if (!/^\d\d:\d\d$/.test(startTime) || !/^\d\d:\d\d$/.test(endTime ?? "") || minutes(endTime) <= minutes(startTime)) return [];
+      return [{
+        id: row.id,
+        date: row.booking_date,
+        rink: row.rink_number,
+        startTime,
+        endTime,
+        ...describeBooking(row.booking_name, row.fixture_key),
+      }];
+    });
+    const bookings = details.map(row => ({
+      booking_date: row.date,
+      rink: row.rink,
+      booking_time: row.startTime,
+      duration_minutes: minutes(row.endTime) - minutes(row.startTime),
+    }));
+    const closures = [];
+    const [maintenanceStart, maintenanceEnd] = rinkSessions[0].split("–");
+    for (const date = new Date(range.start + "T00:00:00Z"); dateString(date) <= range.end; date.setUTCDate(date.getUTCDate() + 1)) {
+      const booking_date = dateString(date);
+      if (isMaintenanceSlot(booking_date, rinkSessions[0])) {
+        closures.push(...rinkNumbers.map(rink => ({
+          booking_date,
+          rink,
+          booking_time: maintenanceStart,
+          duration_minutes: minutes(maintenanceEnd) - minutes(maintenanceStart),
+        })));
+      }
+    }
+    const result = period
+      ? { ...range, ...rinkUsageForPeriod(range.start, range.end, rinkSessions, rinkNumbers.length, bookings, closures), details }
+      : rinkUsage(today, rinkSessions, rinkNumbers.length, bookings, closures, []);
+    return Response.json(result, { headers: bookingResponseHeaders });
+  } catch (error) {
+    return apiError(error);
+  }
 }

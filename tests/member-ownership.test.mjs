@@ -42,6 +42,7 @@ globalThis.__ownershipDeps={
 async function load(path){const bundle=await build({entryPoints:[path],bundle:true,platform:'node',format:'esm',write:false,plugins:[{name:'mock-server',setup(build){build.onResolve({filter:/^\.\.\/_server$/},()=>({path:'server',namespace:'test'}));build.onLoad({filter:/.*/,namespace:'test'},()=>({contents:'export const {apiError,cleanText,getEmpireDatabase,getEmpireSession,hasEmpireAccess,readJson,sameOrigin,unauthorized}=globalThis.__ownershipDeps;',loader:'js'}))}}]});return import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'))}
 const bookings=await load('app/api/empire/bookings/route.ts');
 const signups=await load('app/api/empire/player-requests/route.ts');
+const usage=await load('app/api/empire/rink-usage/route.ts');
 function req(role,method='GET',body,params=''){return new Request('https://club.test/api'+params,{method,headers:{'x-test-role':role,'origin':'https://club.test','content-type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})})}
 
 test('booking ownership is server-derived; only owner or admin can remove it',async()=>{
@@ -171,6 +172,29 @@ test('invalid pairs and maintenance reject the full batch', async () => {
   assert.deepEqual((await response.json()).conflicts, [{ ...maintenance, reason: 'maintenance' }]);
   const view = await (await bookings.GET(req('admin', 'GET', undefined, `?date=${bookingDate}`))).json();
   assert.equal(view.bookings.filter(booking => booking.id !== null).length, 0);
+});
+
+test('only a Bookings administrator can read selected-period usage and its detail rows', async () => {
+  const period = '?period=week&date=2030-02-07';
+  assert.equal((await usage.GET(req('unknown', 'GET', undefined, period))).status, 401);
+  assert.equal((await usage.GET(req('alice', 'GET', undefined, period))).status, 403);
+  assert.equal((await usage.GET(req('admin', 'GET', undefined, '?period=nonsense'))).status, 400);
+  await db.prepare(`INSERT INTO empire_bookings (booking_date, rink_number, time_slot, booking_name, created_at, fixture_key) VALUES
+    ('2030-02-08', 6, '10:00–12:00', 'Old closure conflict', '2026-11-01', NULL),
+    ('2030-02-10', 1, '18:00–21:00', 'League fixture', '2026-11-01', 'fixture')`).run();
+  const response = await usage.GET(req('admin', 'GET', undefined, period));
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('cache-control'), 'private, no-store');
+  assert.match(response.headers.get('vary'), /Cookie/);
+  const result = await response.json();
+  assert.equal(result.start, '2030-02-04');
+  assert.equal(result.end, '2030-02-10');
+  assert.equal(result.total.availableMinutes, 27000);
+  assert.equal(result.rinks.length, 6);
+  assert.ok(result.details.some(row => ['Alice Example', 'Bob Example'].includes(row.bookingLabel) && row.date === '2030-02-04' && row.bookingType === 'Roll Up'));
+  assert.ok(result.details.some(row => row.bookingLabel === 'League fixture' && row.rink === 1 &&
+    row.date === '2030-02-10' && row.startTime === '18:00' && row.endTime === '21:00' && row.bookingType === 'Fixture'));
+  assert.ok(result.details.every(row => row.bookingLabel !== 'Old closure conflict'));
 });
 
 test('sign-up match time and venue persist, members cannot alter them, and expired sheets close',async()=>{

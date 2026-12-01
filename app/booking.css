@@ -156,6 +156,32 @@
   margin: 0 8px 8px 0;
 }
 
+.rink-usage {
+  min-width: 0;
+}
+
+.rink-usage .hub-tabs button {
+  min-height: 44px;
+}
+
+.rink-usage-date {
+  display: grid;
+  gap: 6px;
+  width: min(100%, 200px);
+  margin-bottom: 16px;
+  font-weight: 700;
+}
+
+.rink-usage .league-table td small {
+  display: block;
+  white-space: nowrap;
+  font-weight: normal;
+}
+
+.rink-usage h3 {
+  margin-top: 24px;
+}
+
 .directory-email { margin: 1rem 0; padding: 1rem; border: 1px solid currentColor; border-radius: .6rem; }
 .directory-email summary { cursor: pointer; font-weight: 700; }
 .directory-email label { display: block; margin: .75rem 0; }
