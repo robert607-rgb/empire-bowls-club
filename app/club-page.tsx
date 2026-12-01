@@ -72,6 +72,9 @@ type Fixture = {
   rinkCount: number;
   rinks: number[];
   result: string;
+  venue?: string;
+  cancelled?: boolean;
+  revision?: string;
 };
 type FixtureImportRow = {
   date: string;
@@ -79,6 +82,8 @@ type FixtureImportRow = {
   opponent: string;
   competition: string;
   rinks: number | number[];
+  venue?: string;
+  result?: string;
 };
 type PlayerMember = { id: number; name: string };
 type MemberContact = PlayerMember & { phone: string; email: string };
@@ -133,7 +138,7 @@ type TeamSheet = {
   competition: string;
   matchDate: string;
   startTime?: string;
-  venue?: MatchLocation;
+  venue?: string;
   fixtureId?: number;
   draft?: boolean;
   revision?: string;
@@ -142,6 +147,9 @@ type TeamSheet = {
   rinks: TeamSheetRink[];
   reserves?: { memberId: number; name: string }[];
   archived?: boolean;
+  expired?: boolean;
+  fixtureRemoved?: boolean;
+  fixtureCancelled?: boolean;
 };
 type TeamSheetDraftRink = {
   format: TeamFormat;
@@ -408,6 +416,8 @@ async function parseFixtureSpreadsheet(file: File): Promise<FixtureImportRow[]> 
     competition: indexFor("league", "competition", "leagueorcompetition", "whichleagueofcompetition"),
     rinks: indexFor("rinks", "rinksneeded", "whichrinksneeded", "rinkneeded"),
   };
+  const venueColumn = indexFor("venue", "homeaway", "location");
+  const resultColumn = indexFor("result", "score", "outcome");
   if (Object.values(columns).some((index) => index < 0)) {
     throw new Error("The first row must contain: Date, Time, Opponent, Which League of competition, and Which rinks needed.");
   }
@@ -423,7 +433,7 @@ async function parseFixtureSpreadsheet(file: File): Promise<FixtureImportRow[]> 
     if (!date || !time || !opponent || !competition || rinks === null || (Array.isArray(rinks) ? rinks.some((rink) => rink < 1 || rink > 6) : rinks < 1 || rinks > 6)) {
       throw new Error(`Row ${index + 1} is incomplete or has an invalid date, time or rink value.`);
     }
-    fixtures.push({ date, time, opponent, competition, rinks });
+    fixtures.push({ date, time, opponent, competition, rinks, venue: String(row[venueColumn] ?? "").trim(), result: String(row[resultColumn] ?? "").trim() });
   }
   if (!fixtures.length) throw new Error("There are no fixture rows below the headings.");
   return fixtures;
@@ -1579,54 +1589,64 @@ function AboutPage() {
 }
 function FixturesPage() {
   const [fixtures, setFixtures] = useState<Fixture[]>([]);
-  const [loaded, setLoaded] = useState(false);
+  const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   useEffect(() => {
-    void fetch("/api/empire/fixtures")
-      .then((response) => (response.ok ? response.json() : { fixtures: [] }))
-      .then((result) => setFixtures(result.fixtures ?? []))
-      .finally(() => setLoaded(true));
+    const refresh = () => {
+      void fetch("/api/empire/fixtures", { cache: "no-store" })
+        .then(async response => {
+          if (!response.ok) throw new Error();
+          const result = await response.json();
+          setFixtures(result.fixtures ?? []);
+          setStatus("ready");
+        }).catch(() => setStatus("error"));
+    };
+    refresh();
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
   }, []);
+  const date = clubToday();
+  const upcoming = fixtures.filter(fixture => fixture.date >= date);
+  const past = fixtures.filter(fixture => fixture.date < date).reverse();
+  const renderFixtures = (matches: Fixture[]) => <div className="fixture-list">
+    {matches.map(fixture => (
+      <article key={fixture.id}>
+        <div>
+          <span>{fixture.competition}</span>
+          <b>{displayDate(fixture.date)} · {fixture.time}</b>
+        </div>
+        <h3>Empire v {fixture.opponent}</h3>
+        <div>
+          <p>{[fixture.venue, fixture.cancelled ? "Cancelled" : `${fixture.rinkCount} ${fixture.rinkCount === 1 ? "rink" : "rinks"}`].filter(Boolean).join(" · ")}</p>
+          {fixture.result && <p className="fixture-result"><b>Result</b> {fixture.result}</p>}
+        </div>
+      </article>
+    ))}
+  </div>;
   return (
     <section className="page wrap">
-      <p className="eyebrow">Fixtures & results</p>
-      <h1>Good bowls. Good company.</h1>
-      <p className="lead">
-        Club sessions, friendlies and competitions are all part of the Empire
-        calendar.
-      </p>
-      {fixtures.length > 0 ? (
-        <div className="fixture-list">
-          {fixtures.map((fixture) => (
-            <article key={fixture.id}>
-              <div>
-                <span>{fixture.competition}</span>
-                <b>{displayDate(fixture.date)} · {fixture.time}</b>
-              </div>
-              <h2>Empire v {fixture.opponent}</h2>
-              <p>
-                {fixture.rinkCount} {fixture.rinkCount === 1 ? "rink" : "rinks"} reserved · Please check the members area and club noticeboard for team details and any late changes.
-              </p>
-              {fixture.result && <p className="fixture-result"><b>Result:</b> {fixture.result}</p>}
-            </article>
-          ))}
-        </div>
-      ) : (
+      <p className="eyebrow">Club calendar</p>
+      <h1>Fixtures and results</h1>
+      <p className="lead">Club matches, friendlies and league fixtures at Empire and away.</p>
+      {!!fixtures.length && <>
+        <section aria-labelledby="upcoming-fixtures-heading">
+          <h2 id="upcoming-fixtures-heading">Upcoming fixtures</h2>
+          {upcoming.length ? renderFixtures(upcoming) : <p>No upcoming matches have been published.</p>}
+        </section>
+        {!!past.length && <section className="past-fixture-list" aria-labelledby="past-fixtures-heading">
+          <h2 id="past-fixtures-heading">Past fixtures and results</h2>
+          {renderFixtures(past)}
+        </section>}
+      </>}
+      {!fixtures.length && (
         <div className="fixture-empty" role="status">
-          <span>{loaded ? "Seasonal update" : "Loading fixtures"}</span>
-          <h2>{loaded ? "No fixtures have been published yet." : "Checking the fixture list…"}</h2>
-          <p>{loaded ? fixtureMessage : ""}</p>
+          <h2>{status === "loading" ? "Checking the fixture list…" : status === "error" ? "The fixture list could not be loaded." : "No fixtures have been published yet."}</h2>
+          {status === "ready" && <p>{fixtureMessage}</p>}
         </div>
       )}
-      <div className="notice-banner">
-        <b>Keep an eye out</b>
-        <p>
-          When the new season is announced, the full schedule will appear here
-          first, with team sheets and availability in the members area.
-        </p>
-      </div>
     </section>
   );
 }
+
 function PlayBowlsPage({ openPortal }: { openPortal: () => void }) {
   const [sent, setSent] = useState(false);
   const submitEnquiry = (event: FormEvent<HTMLFormElement>) => {
@@ -2199,7 +2219,7 @@ function MemberZone({
     const handleUpdate = () => void refresh();
     const timer = window.setTimeout(handleUpdate, 0);
     let midnightTimer:number;
-    const scheduleMidnight=()=>{midnightTimer=window.setTimeout(()=>{setAlerts(current=>current.filter(alert=>alert.date>=clubToday()));scheduleMidnight()},millisecondsUntilNextClubDay()+5)};
+    const scheduleMidnight=()=>{midnightTimer=window.setTimeout(()=>{setAlerts(current=>current.filter(alert=>alert.date>=clubToday()));handleUpdate();scheduleMidnight()},millisecondsUntilNextClubDay()+5)};
     scheduleMidnight();
     window.addEventListener(EMPIRE_DATA_UPDATED_EVENT, handleUpdate);
     window.addEventListener("focus", handleUpdate);
@@ -2318,16 +2338,28 @@ function MemberZone({
 type PlayerRequest = {
   time?:string;
   venue?:string;
-  expired?:boolean;
+  expired: boolean;
+  archived: boolean;
+  cancelled: boolean;
+  closed: boolean;
+  fixtureId?: number | null;
   id: number;
   match: string;
   date: string;
-  playersRequired: number;
+  playersRequired: number | null;
+  instructions?: string;
+  revision?: string;
   names: string[];
   joined?: boolean;
   legacyNames?: string[];
   registered?: { memberId: number; name: string }[];
 };
+function signupCount(request: PlayerRequest) {
+  return request.playersRequired === null
+    ? `${request.names.length} signed up · No limit`
+    : `${request.names.length} / ${request.playersRequired} signed up`;
+}
+
 function PlayerRequestBoard({ password }: { password: string }) {
   const [requests, setRequests] = useState<PlayerRequest[]>([]);
   const [message, setMessage] = useState("");
@@ -2349,10 +2381,16 @@ function PlayerRequestBoard({ password }: { password: string }) {
   useEffect(() => {
     const handleUpdate = () => void refresh();
     const timer = window.setTimeout(handleUpdate, 0);
+    let midnight: number;
+    const schedule = () => { midnight = window.setTimeout(() => { handleUpdate(); schedule(); }, millisecondsUntilNextClubDay() + 5); };
+    schedule();
+    const poll = window.setInterval(handleUpdate, 60_000);
     window.addEventListener(EMPIRE_DATA_UPDATED_EVENT, handleUpdate);
     window.addEventListener("focus", handleUpdate);
     return () => {
       window.clearTimeout(timer);
+      window.clearTimeout(midnight);
+      window.clearInterval(poll);
       window.removeEventListener(EMPIRE_DATA_UPDATED_EVENT, handleUpdate);
       window.removeEventListener("focus", handleUpdate);
     };
@@ -2396,10 +2434,10 @@ function PlayerRequestBoard({ password }: { password: string }) {
   };
   return (
     <article className="info-list player-board">
-      <h2>Players required</h2>
-      <p>Join or leave a sign-up sheet using your own member account. If your name is already on an earlier sheet, ask an administrator to update that entry rather than adding it again.</p>
-      {requests.some(r=>!r.expired) ? (
-        requests.filter(r=>!r.expired).map((r) => {
+      <h2>Player sign-ups</h2>
+      <p>Sign up to tell the captain you are available. The captain publishes selections separately in Team Sheets.</p>
+      {requests.some(r => !r.archived && r.date >= clubToday()) ? (
+        requests.filter(r => !r.archived && r.date >= clubToday()).map((r) => {
           const names = r.names;
           return (
             <div className="request-card" key={r.id}>
@@ -2409,29 +2447,29 @@ function PlayerRequestBoard({ password }: { password: string }) {
                   <b>{r.match}</b>
                 </div>
                 <span className="request-card-meta">
-                  {displayDate(r.date)}{r.time&&` · ${r.time}`}{r.venue&&` · ${r.venue}`} · {r.playersRequired} player
-                  {r.playersRequired === 1 ? "" : "s"} required
+                  {[displayDate(r.date), r.time, r.venue].filter(Boolean).join(" · ")}
                 </span>
               </div>
               <p className="request-card-help">
-                {names.length}/{r.playersRequired} places filled.
+                {signupCount(r)} · {r.cancelled ? "Fixture cancelled" : r.closed ? "Closed" : r.playersRequired !== null && names.length >= r.playersRequired ? "Full" : "Open"}
               </p>
-              <div className="player-slots">
-                {Array.from({ length: r.playersRequired }, (_, i) => (
+              {r.instructions && <p>{r.instructions}</p>}
+              {!!names.length && <div className="player-slots">
+                {names.map((name, i) => (
                   <div className="player-slot" key={i}>
                     <span>{String(i + 1).padStart(2, "0")}</span>
-                    <span>{names[i] || "Available"}</span>
+                    <span>{name}</span>
                   </div>
                 ))}
-              </div>
-              <button
+              </div>}
+              {!r.closed && <button
                 className="primary"
                 type="button"
-                disabled={!r.joined && names.length >= r.playersRequired}
+                disabled={!r.joined && r.playersRequired !== null && names.length >= r.playersRequired}
                 onClick={() => void save(r.id, Boolean(r.joined))}
               >
-                {r.joined ? "Withdraw availability" : "I’m available"}
-              </button>
+                {r.joined ? "Withdraw availability" : "Sign up"}
+              </button>}
               <button
                 className="outline print-signup"
                 type="button"
@@ -2448,16 +2486,16 @@ function PlayerRequestBoard({ password }: { password: string }) {
       ) : (
         <p className="empty">There are no player requests at the moment.</p>
       )}
-      {requests.some(r=>r.expired)&&<details className="signup-history"><summary>Past sign-up sheets</summary>{requests.filter(r=>r.expired).map(r=><article key={r.id}><h3>{r.match}</h3><p>{displayDate(r.date)} · {r.time} · {r.venue}</p><p>{r.names.join(', ')||'No names recorded.'}</p></article>)}</details>}
       {message && <Status message={message} />}
       {error && <Status type="error" message={error} />}
       {printRequest && (
         <section className="player-signup-print" aria-hidden="true">
           <p>Empire Bowls Club</p>
           <h1>{printRequest.match}</h1>
-          <p>{displayDate(printRequest.date)} · {printRequest.time} · {printRequest.venue} · Player sign-up sheet</p>
+          <p>{[displayDate(printRequest.date), printRequest.time, printRequest.venue].filter(Boolean).join(" · ")} · Player sign-up sheet</p>
+          <p>{signupCount(printRequest)}</p>
           <ol>
-            {Array.from({ length: printRequest.playersRequired }, (_, index) => (
+            {Array.from({ length: printRequest.names.length + Math.min(40, printRequest.playersRequired === null ? 12 : Math.max(0, printRequest.playersRequired - printRequest.names.length)) }, (_, index) => (
               <li key={index}>{printRequest.names[index] || "____________________________"}</li>
             ))}
           </ol>
@@ -2509,72 +2547,56 @@ function MemberAvailability() {
     : !error && <p role="status">Loading your unavailable dates…</p>}</>;
 }
 
-function TeamSheetsPanel({
-  sheets,
-  legacyFiles,
-}: {
-  sheets: TeamSheet[];
-  legacyFiles: ClubFile[];
-}) {
+function TeamSheetLineup({ sheet }: { sheet: TeamSheet }) {
+  return <div className="team-sheet-detail">
+    <h3>Selected teams</h3>
+    <div className="team-sheet-rink-list">
+      {sheet.rinks.map(rink => (
+        <section className="team-sheet-rink" key={rink.rink}>
+          <div className="team-sheet-rink-head">
+            <b>Rink {rink.rink}</b>
+            <span>{rink.format}{rink.venue && ` · ${rink.venue}`}</span>
+          </div>
+          <ul>
+            {rink.players.map(player => <li key={player.position}><span>{player.position}</span><b>{player.name}</b></li>)}
+          </ul>
+        </section>
+      ))}
+    </div>
+    {!!sheet.reserves?.length && <p><b>Reserves</b> {sheet.reserves.map(member => member.name).join(", ")}</p>}
+  </div>;
+}
+
+function TeamSheetsPanel({ sheets, legacyFiles }: { sheets: TeamSheet[]; legacyFiles: ClubFile[] }) {
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const now = clubToday();
+  const current = sheets.filter(sheet => !sheet.archived && sheet.matchDate >= now);
+  const past = sheets.filter(sheet => sheet.matchDate < now);
+  const renderSheets = (items: TeamSheet[]) => (
+    <div className="team-sheet-list">
+      {items.map(sheet => {
+        const open = selectedId === sheet.id;
+        return <section className="team-sheet-item" key={sheet.id}>
+          <button
+            className="team-sheet-card" type="button" aria-expanded={open}
+            onClick={() => setSelectedId(open ? null : sheet.id)}
+          >
+            <span className="team-sheet-card-kicker">{sheet.competition}</span>
+            <b>Empire v {sheet.opponent}</b>
+            <span>{[displayDate(sheet.matchDate), sheet.startTime, sheet.venue, `${sheet.rinkCount} ${sheet.rinkCount === 1 ? "rink" : "rinks"}`].filter(Boolean).join(" · ")}</span>
+            <small>{open ? "Hide team" : "View team"}</small>
+          </button>
+          {open && <TeamSheetLineup sheet={sheet} />}
+        </section>;
+      })}
+    </div>
+  );
   return (
     <article className="info-list team-sheets-panel">
       <h2>Team sheets</h2>
-      <p>
-        Match selections from the captains. Open a match to check the teams and
-        see whether you are playing.
-      </p>
-      {sheets.length ? (
-        <div className="team-sheet-list">
-          {sheets.map((sheet) => {
-            const open = selectedId === sheet.id;
-            return (
-              <section className="team-sheet-item" key={sheet.id}>
-                <button
-                  className="team-sheet-card"
-                  type="button"
-                  aria-expanded={open}
-                  onClick={() => setSelectedId(open ? null : sheet.id)}
-                >
-                  <span className="team-sheet-card-kicker">{sheet.competition}</span>
-                  <b>Empire v {sheet.opponent}</b>
-                  <span>
-                    {displayDate(sheet.matchDate)}{sheet.startTime && ` · ${sheet.startTime}`}{sheet.venue && ` · ${sheet.venue}`} · {sheet.rinkCount} rink
-                    {sheet.rinkCount === 1 ? "" : "s"}
-                  </span>
-                  <small>{open ? "Hide team" : "View team"}</small>
-                </button>
-                {open && (
-                  <div className="team-sheet-detail">
-                    <h3>Selected teams</h3>
-                    <div className="team-sheet-rink-list">
-                      {sheet.rinks.map((rink) => (
-                        <section className="team-sheet-rink" key={rink.rink}>
-                          <div className="team-sheet-rink-head">
-                            <b>Rink {rink.rink}</b>
-                            <span>{rink.format}{rink.venue && ` · ${rink.venue}`}</span>
-                          </div>
-                          <ul>
-                            {rink.players.map((player) => (
-                              <li key={`${rink.rink}-${player.position}`}>
-                                <span>{player.position}</span>
-                                <b>{player.name}</b>
-                              </li>
-                            ))}
-                          </ul>
-                        </section>
-                      ))}
-                    </div>
-                    {!!sheet.reserves?.length && <p><b>Reserves:</b> {sheet.reserves.map((member) => member.name).join(", ")}</p>}
-                  </div>
-                )}
-              </section>
-            );
-          })}
-        </div>
-      ) : (
-        <p className="empty">No match team sheets have been published yet.</p>
-      )}
+      <p>Match selections from the captains. Open a match to check the teams and see whether you are playing.</p>
+      {current.length ? renderSheets(current) : <p className="empty">No current team sheets have been published.</p>}
+      {!!past.length && <details className="team-sheet-archive"><summary>Past team sheets</summary>{renderSheets(past)}</details>}
       {legacyFiles.length ? (
         <div className="legacy-team-sheets">
           <b>Earlier uploaded team sheets</b>
@@ -3029,15 +3051,16 @@ function AdminTeamSheetManager({
     );
   };
   const chooseFixture = (value: string) => {
-    const fixture = fixtures.find(item => item.id === Number(value));
+    const fixture = fixtures.find(item => item.id === Number(value) && !item.cancelled);
     setFixtureId(fixture?.id ?? null);
     if (!fixture) return;
     setOpponent(fixture.opponent);
     setCompetition(fixture.competition);
     setMatchDate(fixture.date);
     setStartTime(fixture.time);
-    setVenue("Home");
-    setRinks(current => current.map(rink => ({ ...rink, venue: "Home" })));
+    const location = matchLocations.find(value => value === fixture.venue) ?? "Home";
+    setVenue(location);
+    setRinks(current => current.map(rink => ({ ...rink, venue: undefined })));
     changeRinkCount(fixture.rinkCount);
   };
   const edit = (sheet: TeamSheet) => {
@@ -3047,7 +3070,7 @@ function AdminTeamSheetManager({
     setCompetition(sheet.competition);
     setMatchDate(sheet.matchDate);
     setStartTime(sheet.startTime ?? "");
-    setVenue(sheet.venue ?? "Home");
+    setVenue(matchLocations.find(value => value === sheet.venue) ?? "Home");
     setRinkCount(sheet.rinkCount);
     setRinks(sheet.rinks.map(rink => ({
       format: rink.format,
@@ -3142,7 +3165,7 @@ function AdminTeamSheetManager({
     }
   };
   const remove = async (sheet: TeamSheet) => {
-    if (!window.confirm(`Remove the team sheet for Empire v ${sheet.opponent}?`)) return;
+    if (!window.confirm(`Permanently delete the team sheet for Empire v ${sheet.opponent} on ${displayDate(sheet.matchDate)}? The fixture, result and sign-ups will remain available.`)) return;
     setError("");
     try {
       const response = await fetch("/api/empire/team-sheets", {
@@ -3159,6 +3182,7 @@ function AdminTeamSheetManager({
         return;
       }
       onChange(sheets.filter((item) => item.id !== sheet.id));
+      if (editing?.id === sheet.id) reset();
       onMessage(`Team sheet for Empire v ${sheet.opponent} has been removed.`);
       notifyEmpireDataUpdated();
     } catch {
@@ -3172,10 +3196,31 @@ function AdminTeamSheetManager({
       const result=await response.json();
       if(!response.ok)throw new Error(result.error||'The team sheet could not be updated.');
       onChange(sheets.map(item=>item.id===sheet.id?{...item,archived:!restore}:item));
+      if (!restore && editing?.id === sheet.id) reset();
       onMessage(`Team sheet for Empire v ${sheet.opponent} ${restore?'restored':'archived'}.`);
       notifyEmpireDataUpdated();
     } catch(error) {setError(error instanceof Error?error.message:'The team sheet could not be updated.');}
   };
+  const unpublish = async (sheet: TeamSheet) => {
+    if (!window.confirm(`Unpublish the team sheet for Empire v ${sheet.opponent} and remove the selection alerts?`)) return;
+    try {
+      const response = await fetch("/api/empire/team-sheets", {
+        method: "PATCH", headers: { ...apiHeaders("admin", password), "content-type": "application/json" },
+        body: JSON.stringify({ id: sheet.id, revision: sheet.revision, action: "unpublish" }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "The sheet could not be unpublished.");
+      if (editing?.id === sheet.id) reset();
+      const latest = await fetch("/api/empire/team-sheets", { headers: apiHeaders("admin", password) });
+      if (latest.ok) onChange((await latest.json()).sheets ?? []);
+      onMessage("Team sheet returned to draft.");
+      notifyEmpireDataUpdated();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "The sheet could not be unpublished.");
+    }
+  };
+  const active = sheets.filter(sheet => !sheet.archived && !sheet.expired && !sheet.fixtureCancelled);
+  const past = sheets.filter(sheet => sheet.archived || sheet.expired || sheet.fixtureCancelled);
   return (
     <section className="team-sheet-admin">
       <div className="admin-section-heading">
@@ -3187,14 +3232,14 @@ function AdminTeamSheetManager({
             every rink.
           </p>
         </div>
-        <span className="members-count">{sheets.filter(sheet => !sheet.draft && !sheet.archived).length} published</span>
+        <span className="members-count">{active.filter(sheet => !sheet.draft).length} published</span>
       </div>
       <form className="team-sheet-builder" onSubmit={publish}>
         <label>Fixture
-          <select value={fixtureId ?? ""} onChange={event => chooseFixture(event.target.value)}>
+          <select value={fixtureId ?? ""} onChange={event => chooseFixture(event.target.value)} disabled={editing !== null}>
             <option value="">Standalone match</option>
             {fixtureId && !fixtures.some(fixture => fixture.id === fixtureId) && <option value={fixtureId}>Linked fixture unavailable</option>}
-            {fixtures.map(fixture => <option value={fixture.id} key={fixture.id}>{displayDate(fixture.date)} · {fixture.opponent} · {fixture.competition}</option>)}
+            {fixtures.filter(fixture => !fixture.cancelled).map(fixture => <option value={fixture.id} key={fixture.id}>{displayDate(fixture.date)} · {fixture.opponent} · {fixture.competition}</option>)}
           </select>
         </label>
         <div className="form-columns">
@@ -3325,9 +3370,9 @@ function AdminTeamSheetManager({
         {(!editing || editing.draft) && <button type="submit" value="draft" className="outline" disabled={saving}>Save draft</button>}
         {editing && <button type="button" className="outline" onClick={reset}>Cancel editing</button>}
       </form>
-      {sheets.length ? (
+      {active.length ? (
         <div className="published-team-sheets">
-          {sheets.filter(sheet=>!sheet.archived).map((sheet) => {
+          {active.map((sheet) => {
             const fixture = fixtures.find(item => item.id === sheet.fixtureId);
             return <article key={sheet.id}>
               <div>
@@ -3344,6 +3389,7 @@ function AdminTeamSheetManager({
               )}
               <button type="button" onClick={() => edit(sheet)}>{sheet.draft ? "Edit or publish draft" : "Edit line-up"}</button>
               {!sheet.draft && <TeamSheetEmail sheet={sheet} />}
+              {!sheet.draft && <button type="button" onClick={() => void unpublish(sheet)}>Unpublish</button>}
               <button type="button" onClick={()=>void archive(sheet)}>Archive</button>
               <button
                 className="remove-member"
@@ -3356,7 +3402,21 @@ function AdminTeamSheetManager({
           })}
         </div>
       ) : null}
-      {sheets.some(sheet=>sheet.archived) && <details><summary>Archived team sheets</summary>{sheets.filter(sheet=>sheet.archived).map(sheet=><article key={sheet.id}><b>Empire v {sheet.opponent}</b> · {sheet.competition} · {displayDate(sheet.matchDate)} <button type="button" onClick={()=>void archive(sheet,true)}>Restore</button> <button type="button" onClick={()=>void remove(sheet)}>Delete</button></article>)}</details>}
+      {!!past.length && <details className="team-sheet-archive">
+        <summary>Past and archived team sheets</summary>
+        {past.map(sheet => <details className="team-sheet-item" key={sheet.id}>
+          <summary>{displayDate(sheet.matchDate)} · Empire v {sheet.opponent} · {sheet.competition}</summary>
+          <p>{[sheet.startTime, sheet.venue, sheet.fixtureRemoved ? "Fixture deleted" : sheet.fixtureCancelled ? "Fixture cancelled" : sheet.archived ? "Archived" : "Past match", sheet.draft ? "Draft" : ""].filter(Boolean).join(" · ")}</p>
+          <TeamSheetLineup sheet={sheet} />
+          <div className="team-archive-actions">
+            {!sheet.archived && !sheet.fixtureCancelled && <button type="button" onClick={() => edit(sheet)}>Edit line-up</button>}
+            {!sheet.archived && <button type="button" onClick={() => void archive(sheet)}>Archive</button>}
+            {sheet.archived && !sheet.fixtureRemoved && <button type="button" onClick={() => void archive(sheet, true)}>Restore</button>}
+            {!!sheet.rinks.length && <TeamSheetScorecardButton className="button" match={{ competition: sheet.competition, date: sheet.matchDate, start_time: sheet.startTime, opponent: sheet.opponent, venue: sheet.venue }} rinks={sheet.rinks} crest={{ src: "/optimized/empire-crest.webp", alt: "Empire Bowls Club crest" }} />}
+            <button className="remove-member" type="button" onClick={() => void remove(sheet)}>Delete</button>
+          </div>
+        </details>)}
+      </details>}
     </section>
   );
 }
@@ -3850,219 +3910,200 @@ function AdminBookings({ password, members }: { password: string; members: { id:
   return <RinkBookings headers={headers} members={members} updateEvent={EMPIRE_DATA_UPDATED_EVENT} />;
 }
 
-function AdminPlayerRequestOverview({
-  password,
-  onMessage,
-}: {
-  password: string;
-  onMessage: (message: string) => void;
-}) {
-  const [requests, setRequests] = useState<PlayerRequest[]>([]);
-  const [editing, setEditing] = useState<PlayerRequest | null>(null);
+function useSignupFixtures() {
+  const [fixtures, setFixtures] = useState<Fixture[]>([]);
   const [error, setError] = useState("");
   const refresh = useCallback(async () => {
     try {
-      const response = await fetch("/api/empire/player-requests", {
-        headers: apiHeaders("admin", password),
-      });
-      if (!response.ok) throw new Error("Player request request failed");
+      const response = await fetch("/api/empire/fixtures", { cache: "no-store" });
+      if (!response.ok) throw new Error();
+      const result: { fixtures: Fixture[] } = await response.json();
+      setFixtures(result.fixtures);
+      setError("");
+    } catch {
+      setError("The fixture list could not be loaded.");
+    }
+  }, []);
+  useEffect(() => {
+    void refresh();
+    window.addEventListener(EMPIRE_DATA_UPDATED_EVENT, refresh);
+    window.addEventListener("focus", refresh);
+    return () => {
+      window.removeEventListener(EMPIRE_DATA_UPDATED_EVENT, refresh);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [refresh]);
+  return { fixtures, error, refresh };
+}
+
+function SignupFixturePicker({ fixtures, value, onChange }: {
+  fixtures: Fixture[];
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return <label>Match source
+    <select name="fixtureId" value={value} onChange={event => onChange(event.target.value)}>
+      <option value="">Standalone event</option>
+      {fixtures.filter(fixture => !fixture.cancelled && fixture.date >= clubToday()).map(fixture => (
+        <option key={fixture.id} value={fixture.id}>{displayDate(fixture.date)} · Empire v {fixture.opponent} · {fixture.competition}</option>
+      ))}
+    </select>
+  </label>;
+}
+
+function SignupFields({ fixtureId, sheet }: { fixtureId: string; sheet?: PlayerRequest }) {
+  return <>
+    {!fixtureId && <>
+      <label>Match or event name<input name="match" defaultValue={sheet?.match} placeholder="e.g. President’s Day" required maxLength={160} /></label>
+      <div className="form-columns">
+        <label>Match date<input name="date" type="date" required defaultValue={sheet?.date} /></label>
+        <label>Start time<input name="time" type="time" defaultValue={sheet?.time} required={!sheet} /></label>
+        <label>Venue<input name="venue" defaultValue={sheet?.venue} placeholder="e.g. Home" maxLength={80} /></label>
+      </div>
+    </>}
+    <label>Player limit <input name="playersRequired" type="number" min="1" step="1" defaultValue={sheet?.playersRequired ?? ""} placeholder="No limit" /></label>
+    <label>Details or instructions <textarea name="instructions" rows={3} maxLength={1000} defaultValue={sheet?.instructions} /></label>
+  </>;
+}
+
+function SignupCreateForm({ onSubmit }: { onSubmit: (event: FormEvent<HTMLFormElement>) => void }) {
+  const { fixtures, error, refresh } = useSignupFixtures();
+  const [fixtureId, setFixtureId] = useState("");
+  return <form className="admin-card admin-card-players admin-create-signup" onSubmit={onSubmit}>
+    <p className="eyebrow">Player availability</p>
+    <h2>Create a player sign-up sheet</h2>
+    <SignupFixturePicker fixtures={fixtures} value={fixtureId} onChange={setFixtureId} />
+    {error && <div><Status type="error" message={error} /><button type="button" onClick={() => void refresh()}>Retry fixtures</button></div>}
+    <SignupFields fixtureId={fixtureId} />
+    <button className="primary" type="submit">Create sign-up sheet</button>
+  </form>;
+}
+
+function AdminPlayerRequestOverview({ password, onMessage }: { password: string; onMessage: (message: string) => void }) {
+  const [requests, setRequests] = useState<PlayerRequest[]>([]);
+  const [editing, setEditing] = useState<PlayerRequest | null>(null);
+  const [linkedFixture, setLinkedFixture] = useState("");
+  const [error, setError] = useState("");
+  const { fixtures } = useSignupFixtures();
+  const headers = useMemo(() => apiHeaders("admin", password), [password]);
+  const refresh = useCallback(async () => {
+    try {
+      const response = await fetch("/api/empire/player-requests", { headers });
+      if (!response.ok) throw new Error();
       const result = await response.json();
       setRequests(result.requests ?? []);
-      setError("");
     } catch {
       setError("We could not load the player sign-up sheets.");
     }
-  }, [password]);
+  }, [headers]);
   useEffect(() => {
     const handleUpdate = () => void refresh();
     const timer = window.setTimeout(handleUpdate, 0);
+    let midnight: number;
+    const schedule = () => { midnight = window.setTimeout(() => { handleUpdate(); schedule(); }, millisecondsUntilNextClubDay() + 5); };
+    schedule();
     window.addEventListener(EMPIRE_DATA_UPDATED_EVENT, handleUpdate);
     window.addEventListener("focus", handleUpdate);
     return () => {
       window.clearTimeout(timer);
+      window.clearTimeout(midnight);
       window.removeEventListener(EMPIRE_DATA_UPDATED_EVENT, handleUpdate);
       window.removeEventListener("focus", handleUpdate);
     };
   }, [refresh]);
+  const update = async (request: PlayerRequest, changes: Record<string, unknown>, message?: string) => {
+    setError("");
+    try {
+      const response = await fetch("/api/empire/player-requests", {
+        method: "PUT",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ id: request.id, revision: request.revision, ...changes }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "The sign-up sheet could not be updated.");
+      setRequests(current => current.map(item => item.id === request.id ? result.request : item));
+      if (message) onMessage(message);
+      notifyEmpireDataUpdated();
+      return true;
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "The sign-up sheet could not be updated.");
+      return false;
+    }
+  };
   const save = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!editing) return;
-    setError("");
-    try {
-      const values = Object.fromEntries(new FormData(event.currentTarget));
-      const response = await fetch("/api/empire/player-requests", {
-        method: "PUT",
-        headers: {
-          ...apiHeaders("admin", password),
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({ id: editing.id, ...values }),
-      });
-      const result = await response.json();
-      if (!response.ok) {
-        setError(result.error || "The player sign-up sheet could not be updated.");
-        return;
-      }
-      setRequests((current) =>
-        current.map((request) =>
-          request.id === editing.id ? result.request : request,
-        ),
-      );
-      setEditing(null);
-      onMessage(`${result.request.match} has been updated for members.`);
-      notifyEmpireDataUpdated();
-    } catch {
-      setError("The player sign-up sheet could not be updated. Please try again.");
-    }
+    if (await update(editing, Object.fromEntries(new FormData(event.currentTarget)), "Sign-up changes saved.")) setEditing(null);
   };
   const remove = async (request: PlayerRequest) => {
-    if (!window.confirm(`Remove ${request.match} from the members area?`)) return;
+    if (!window.confirm(`Permanently delete the sign-up sheet for ${request.match} and its saved names?`)) return;
     setError("");
     try {
       const response = await fetch("/api/empire/player-requests", {
-        method: "DELETE",
-        headers: {
-          ...apiHeaders("admin", password),
-          "content-type": "application/json",
-        },
+        method: "DELETE", headers: { ...headers, "content-type": "application/json" },
         body: JSON.stringify({ id: request.id }),
       });
       const result = await response.json();
-      if (!response.ok) {
-        setError(result.error || "The player sign-up sheet could not be removed.");
-        return;
-      }
-      setRequests((current) => current.filter((item) => item.id !== request.id));
+      if (!response.ok) throw new Error(result.error || "The sign-up sheet could not be deleted.");
+      setRequests(current => current.filter(item => item.id !== request.id));
       if (editing?.id === request.id) setEditing(null);
-      onMessage(`${request.match} has been removed from the members area.`);
+      onMessage(`${request.match} sign-ups deleted.`);
       notifyEmpireDataUpdated();
-    } catch {
-      setError("The player sign-up sheet could not be removed. Please try again.");
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "The sign-up sheet could not be deleted.");
     }
   };
-  const removeName = async (request: PlayerRequest, name: string, memberId?: number, index?: number) => {
-    if (!window.confirm(`Remove ${name} from ${request.match}?`)) return;
-    try {
-      const response = await fetch("/api/empire/player-requests", { method: "PUT", headers: { ...apiHeaders("admin", password), "content-type": "application/json" }, body: JSON.stringify(memberId === undefined ? { id: request.id, action: "removeLegacy", index, name } : { id: request.id, action: "removeSignup", memberId }) });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || "The name could not be removed.");
-      setRequests((current) => current.map((item) => item.id === request.id ? result.request : item));
-      notifyEmpireDataUpdated();
-    } catch (failure) { setError(failure instanceof Error ? failure.message : "The name could not be removed."); }
+  const removeName = (request: PlayerRequest, name: string, details: Record<string, unknown>) => {
+    if (window.confirm(`Remove ${name} from ${request.match}?`)) void update(request, details);
   };
-  return (
-    <details className="admin-files-tab admin-requests-tab" open>
-      <summary>
-        <span className="eyebrow">Player availability</span>
-        <b>Member sign-up sheets</b>
-        <span className="members-count">{requests.length} sheets</span>
-      </summary>
-      <div className="admin-files-panel">
-        <p className="admin-panel-help">
-          Changes here are reflected in the Players required section of the
-          members area.
-        </p>
-        {error && !editing && <Status type="error" message={error} />}
-        {editing && (
-          <form className="file-edit-form" onSubmit={save}>
-            <div className="member-edit-heading">
-              <b>Edit {editing.match}</b>
-              <button
-                type="button"
-                className="text-button"
-                onClick={() => setEditing(null)}
-              >
-                Cancel
-              </button>
-            </div>
-            <label>
-              Match
-              <input
-                name="match"
-                value={editing.match}
-                onChange={(event) =>
-                  setEditing({ ...editing, match: event.target.value })
-                }
-                required
-                maxLength={160}
-              />
-            </label>
-            <div className="form-columns">
-              <label>
-                Match date
-                <input
-                  name="date"
-                  type="date"
-                  value={editing.date}
-                  onChange={(event) =>
-                    setEditing({ ...editing, date: event.target.value })
-                  }
-                  required
-                />
-              </label>
-              <label>
-                Players required
-                <input
-                  name="playersRequired"
-                  type="number"
-                  min="1"
-                  max="40"
-                  value={editing.playersRequired}
-                  onChange={(event) =>
-                    setEditing({
-                      ...editing,
-                      playersRequired: Number(event.target.value),
-                    })
-                  }
-                  required
-                />
-              </label>
-            </div>
-            <div className="form-columns"><label>Start time<input name="time" type="time" value={editing.time??''} onChange={event=>setEditing({...editing,time:event.target.value})} /></label><label>Home / away<select name="venue" value={editing.venue??''} onChange={event=>setEditing({...editing,venue:event.target.value})}><option value="">Not recorded</option><option>Home</option><option>Away</option><option>Split</option></select></label></div>
-            {error && <Status type="error" message={error} />}
-            <button className="primary" type="submit">
-              Save sign-up changes
-            </button>
-          </form>
-        )}
-        {requests.length ? (
-          <div className="admin-files-list">
-            {requests.map((request) => (
-              <article key={request.id}>
-                <div>
-                  <b>{request.match}</b>
-                  <span>
-                    {displayDate(request.date)} · {request.time} · {request.venue} · {request.names.length}/{request.playersRequired} names
-                  </span>
-                  {request.legacyNames?.map((name, index) => <div key={`legacy-${index}`}><span>{name} (earlier entry) </span><button className="text-button" type="button" onClick={() => void removeName(request, name, undefined, index)}>Remove name</button></div>)}
-                  {request.registered?.map((entry) => <div key={entry.memberId}><span>{entry.name} </span><button className="text-button" type="button" onClick={() => void removeName(request, entry.name, entry.memberId)}>Remove name</button></div>)}
-                </div>
-                <button
-                  className="edit-member"
-                  type="button"
-                  onClick={() => {
-                    setEditing({ ...request });
-                    setError("");
-                  }}
-                >
-                  Edit
-                </button>
-                <button
-                  className="remove-member"
-                  type="button"
-                  onClick={() => void remove(request)}
-                >
-                  Remove
-                </button>
-              </article>
-            ))}
-          </div>
-        ) : (
-          <p className="empty">No player sign-up sheets have been created yet.</p>
-        )}
+  const renderSheet = (request: PlayerRequest) => {
+    const past = request.expired || request.archived;
+    return <article key={request.id}>
+      <div>
+        <b>{request.match}</b>
+        <span>{[displayDate(request.date), request.time, request.venue, signupCount(request), request.archived ? "Archived" : request.cancelled ? "Fixture cancelled" : request.closed ? "Closed" : "Open"].filter(Boolean).join(" · ")}</span>
+        {request.instructions && <p>{request.instructions}</p>}
+        {past ? <p>{request.names.join(", ") || "No names recorded."}</p> : <>
+          {request.legacyNames?.map((name, index) => <div key={index}>{name} (earlier entry) <button className="text-button" type="button"
+            onClick={() => removeName(request, name, { action: "removeLegacy", index, name })}>Remove name</button></div>)}
+          {request.registered?.map(entry => <div key={entry.memberId}>{entry.name} <button className="text-button" type="button"
+            onClick={() => removeName(request, entry.name, { action: "removeSignup", memberId: entry.memberId })}>Remove name</button></div>)}
+        </>}
       </div>
-    </details>
-  );
+      <div className="team-archive-actions">
+        {!request.archived && <>
+          <button type="button" onClick={() => { setEditing(request); setLinkedFixture(String(request.fixtureId ?? "")); setError(""); }}>Edit</button>
+          {request.expired && <button type="button" onClick={() => void update(request, { action: "archive" }, "Sign-up sheet archived.")}>Archive</button>}
+          {!request.expired && !request.cancelled && <button type="button" onClick={() => void update(request, { action: request.closed ? "open" : "close" }, request.closed ? "Sign-ups opened." : "Sign-ups closed.")}>
+            {request.closed ? "Reopen sign-ups" : "Close sign-ups"}
+          </button>}
+        </>}
+        <button className="remove-member" type="button" onClick={() => void remove(request)}>Delete</button>
+      </div>
+    </article>;
+  };
+  const current = requests.filter(request => !request.expired && !request.archived);
+  const past = requests.filter(request => request.expired || request.archived);
+  return <details className="admin-files-tab admin-requests-tab" open>
+    <summary><b>Member sign-up sheets</b><span className="members-count">{current.length} current</span></summary>
+    <div className="admin-files-panel">
+      {error && <Status type="error" message={error} />}
+      {editing && <form className="file-edit-form" onSubmit={save} key={editing.id}>
+        <div className="member-edit-heading">
+          <b>Edit {editing.match}</b>
+          <button type="button" className="text-button" onClick={() => setEditing(null)}>Cancel</button>
+        </div>
+        {!editing.fixtureId && <SignupFixturePicker fixtures={fixtures} value={linkedFixture} onChange={setLinkedFixture} />}
+        <SignupFields fixtureId={linkedFixture} sheet={editing} />
+        <button className="primary" type="submit">Save sign-up changes</button>
+      </form>}
+      {current.length ? <div className="admin-files-list">{current.map(renderSheet)}</div> : <p className="empty">No current sign-up sheets.</p>}
+      {!!past.length && <details className="signup-history">
+        <summary>Past and archived sign-up sheets</summary>
+        <div className="admin-files-list">{past.map(renderSheet)}</div>
+      </details>}
+    </div>
+  </details>;
 }
 
 function formatJoinedDate(value: string) {
@@ -4523,6 +4564,8 @@ function FixtureImportPanel({
   const [fixtures, setFixtures] = useState<Fixture[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [editingFixture, setEditingFixture] = useState<Fixture | null>(null);
+  const [deletingFixture, setDeletingFixture] = useState<number | null>(null);
   const [editingResult, setEditingResult] = useState<number | null>(null);
   const [resultDraft, setResultDraft] = useState("");
   const headers = useMemo(() => apiHeaders("admin", password), [password]);
@@ -4574,20 +4617,20 @@ function FixtureImportPanel({
     }
   };
   const remove = async (fixture: Fixture) => {
-    if (!window.confirm(`Remove Empire v ${fixture.opponent} on ${displayDate(fixture.date)} and release its rinks?`)) return;
     setError("");
     try {
       const response = await fetch("/api/empire/fixtures", {
         method: "DELETE",
         headers: { ...headers, "content-type": "application/json" },
-        body: JSON.stringify({ id: fixture.id }),
+        body: JSON.stringify({ id: fixture.id, revision: fixture.revision }),
       });
       const result = await response.json();
       if (!response.ok) {
         setError(result.error || "The fixture could not be removed.");
         return;
       }
-      onMessage(`Empire v ${fixture.opponent} has been removed and its rinks are available again.`);
+      setDeletingFixture(null);
+      onMessage(`Empire v ${fixture.opponent} has been deleted and its rinks released.`);
       notifyEmpireDataUpdated();
       await refresh();
     } catch {
@@ -4600,7 +4643,7 @@ function FixtureImportPanel({
       const response = await fetch("/api/empire/fixtures", {
         method: "PUT",
         headers: { ...headers, "content-type": "application/json" },
-        body: JSON.stringify({ id: fixture.id, result: resultDraft }),
+        body: JSON.stringify({ id: fixture.id, revision: fixture.revision, result: resultDraft }),
       });
       const result = await response.json();
       if (!response.ok) {
@@ -4635,7 +4678,7 @@ function FixtureImportPanel({
           Excel fixture sheet
           <input name="fixtureFile" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required disabled={busy} />
         </label>
-        <p className="fixture-import-help">Headings: Date, Time, Opponent, Which League of competition, Which rinks needed. Use a number (for example, 4) for any four free rinks, or a list such as 1, 3, 5 for specific rinks.</p>
+        <p className="fixture-import-help">Required headings are Date, Time, Opponent, League or Competition, and Rinks Needed. Enter a number for any free rinks, or a list such as 1, 3, 5 for specific rinks. Venue and Result are optional.</p>
         <button className="primary" type="submit" disabled={busy}>{busy ? "Checking fixture sheet…" : "Import fixtures and reserve rinks"}</button>
       </form>
       {error && <Status type="error" message={error} />}
@@ -4650,7 +4693,7 @@ function FixtureImportPanel({
               <li key={fixture.id}>
                 <div>
                   <b>Empire v {fixture.opponent}</b>
-                  <span>{displayDate(fixture.date)} · {fixture.time} · {fixture.competition} · {fixture.rinkCount} {fixture.rinkCount === 1 ? "rink" : "rinks"}</span>
+                  <span>{displayDate(fixture.date)} · {fixture.time} · {fixture.competition}{fixture.venue && ` · ${fixture.venue}`}{fixture.cancelled && " · Cancelled"} · {fixture.rinkCount} {fixture.rinkCount === 1 ? "rink" : "rinks"}</span>
                   {fixture.result && <span className="fixture-admin-result">Result: {fixture.result}</span>}
                 </div>
                 <div className="fixture-admin-actions">
@@ -4658,14 +4701,42 @@ function FixtureImportPanel({
                     type="button"
                     className="edit-member"
                     onClick={() => {
+                      setEditingFixture(null);
+                      setDeletingFixture(null);
                       setEditingResult(fixture.id);
                       setResultDraft(fixture.result);
                     }}
                   >
                     {fixture.result ? "Edit result" : "Add result"}
                   </button>
-                  <button type="button" onClick={() => void remove(fixture)}>Remove</button>
+                  <button type="button" onClick={() => {
+                    setEditingResult(null);
+                    setDeletingFixture(null);
+                    setError("");
+                    setEditingFixture(fixture);
+                  }}>Edit fixture</button>
+                  <button type="button" onClick={() => {
+                    setEditingResult(null);
+                    setEditingFixture(null);
+                    setError("");
+                    setDeletingFixture(fixture.id);
+                  }}>Delete fixture</button>
                 </div>
+                {deletingFixture === fixture.id && <div className="fixture-archive-confirm" role="group" aria-label="Confirm fixture deletion">
+                  <p>Delete Empire v {fixture.opponent} on {displayDate(fixture.date)}? The fixture and result will be removed from the public list and its rinks released. Linked team sheets will be archived and selection alerts removed. Current linked sign-ups will be deleted. Past sign-ups will be kept in the admin archive.</p>
+                  <div className="fixture-admin-actions">
+                    <button type="button" className="remove-member" onClick={() => void remove(fixture)}>Confirm deletion</button>
+                    <button type="button" onClick={() => setDeletingFixture(null)}>Cancel</button>
+                  </div>
+                </div>}
+                {editingFixture?.id === fixture.id && <ManualFixture key={fixture.id} fixture={editingFixture}
+                  onCancel={() => setEditingFixture(null)}
+                  onSaved={async () => {
+                    setEditingFixture(null);
+                    onMessage(`Empire v ${fixture.opponent} has been updated.`);
+                    await refresh();
+                    notifyEmpireDataUpdated();
+                  }} />}
                 {editingResult === fixture.id && (
                   <form className="fixture-result-form" onSubmit={(event) => {
                     event.preventDefault();
@@ -5318,39 +5389,7 @@ function AdminZone({
               setMessage(nextMessage);
             }}
           />
-          <form className="admin-card admin-card-players admin-create-signup" onSubmit={createPlayerRequest}>
-            <p className="eyebrow">Player availability</p>
-            <h2>Create a player sign-up sheet</h2>
-            <label>
-              Match
-              <input
-                name="match"
-                placeholder="e.g. League v Greenhithe"
-                required
-                maxLength={160}
-              />
-            </label>
-            <div className="form-columns">
-              <label>
-                Match date
-                <input name="date" type="date" required />
-              </label>
-              <label>
-                Players required
-                <input
-                  name="playersRequired"
-                  type="number"
-                  min="1"
-                  max="40"
-                  required
-                />
-              </label>
-            </div>
-            <div className="form-columns"><label>Start time<input name="time" type="time" required /></label><label>Home / away<select name="venue" defaultValue="Home"><option>Home</option><option>Away</option><option>Split</option></select></label></div>
-            <button className="primary" type="submit">
-              Create sign-up sheet
-            </button>
-          </form>
+          <SignupCreateForm onSubmit={createPlayerRequest} />
         </section>
         )}
 

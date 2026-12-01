@@ -4,13 +4,26 @@ export type RinkLocation = typeof rinkLocations[number];
 export type MatchLocation = typeof matchLocations[number];
 type Rink = { format: string; memberIds: number[]; venue?: RinkLocation };
 
-export function parseRoster(value: string) {
+type StoredRoster = {
+  rinks: Rink[];
+  reserveIds: number[];
+  names?: Record<number, string>;
+  startTime?: string;
+  venue?: MatchLocation;
+  fixtureId?: number;
+  draft?: true;
+  fixtureRemoved?: true;
+};
+
+export function parseRoster(value: string): StoredRoster {
   try {
     const data = JSON.parse(value || "[]");
     if (Array.isArray(data)) return { rinks: data as Rink[], reserveIds: [] as number[] };
     return {
       rinks: Array.isArray(data.rinks) ? data.rinks as Rink[] : [],
       reserveIds: Array.isArray(data.reserveIds) ? data.reserveIds as number[] : [],
+      ...(data.names && typeof data.names === "object" ? { names: data.names as Record<number, string> } : {}),
+      ...(data.fixtureRemoved ? { fixtureRemoved: true } : {}),
       ...(typeof data.startTime === "string" ? { startTime: data.startTime as string } : {}),
       ...(matchLocations.includes(data.venue) ? { venue: data.venue as MatchLocation } : {}),
       ...(Number.isSafeInteger(data.fixtureId) ? { fixtureId: data.fixtureId as number } : {}),

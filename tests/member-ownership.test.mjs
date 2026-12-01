@@ -3,7 +3,12 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { build } from 'esbuild';
 class TestDatabase {
-  constructor() { this.sql = new DatabaseSync(':memory:'); this.sql.exec(`CREATE TABLE empire_members (id INTEGER PRIMARY KEY, name TEXT NOT NULL); INSERT INTO empire_members VALUES (1,'Alice Example'),(2,'Bob Example'); CREATE TABLE empire_bookings (id INTEGER PRIMARY KEY AUTOINCREMENT,booking_date TEXT NOT NULL,rink_number INTEGER NOT NULL,time_slot TEXT NOT NULL,booking_name TEXT NOT NULL,created_at TEXT NOT NULL,fixture_key TEXT,UNIQUE(booking_date,rink_number,time_slot)); CREATE TABLE empire_player_requests (id INTEGER PRIMARY KEY,match_name TEXT,match_date TEXT,players_required INTEGER,names_json TEXT,created_at TEXT); INSERT INTO empire_player_requests VALUES (1,'Match','2099-10-29',3,'["Earlier Name"]','2026-01-01');`); }
+  constructor() { this.sql = new DatabaseSync(':memory:'); this.sql.exec(`CREATE TABLE empire_members (id INTEGER PRIMARY KEY, name TEXT NOT NULL, membership_type TEXT DEFAULT 'Full member');
+  INSERT INTO empire_members(id,name) VALUES (1,'Alice Example'),(2,'Bob Example');
+  CREATE TABLE empire_inactive_members (member_id INTEGER PRIMARY KEY);
+  CREATE TABLE empire_member_credentials (member_id INTEGER PRIMARY KEY);
+  INSERT INTO empire_member_credentials VALUES (1),(2),(3),(4);
+  CREATE TABLE empire_fixtures (id INTEGER PRIMARY KEY,opponent TEXT, fixture_date TEXT, start_time TEXT); CREATE TABLE empire_bookings (id INTEGER PRIMARY KEY AUTOINCREMENT,booking_date TEXT NOT NULL,rink_number INTEGER NOT NULL,time_slot TEXT NOT NULL,booking_name TEXT NOT NULL,created_at TEXT NOT NULL,fixture_key TEXT,UNIQUE(booking_date,rink_number,time_slot)); CREATE TABLE empire_player_requests (id INTEGER PRIMARY KEY,match_name TEXT,match_date TEXT,players_required INTEGER,names_json TEXT,created_at TEXT); INSERT INTO empire_player_requests VALUES (1,'Match','2099-10-29',3,'["Earlier Name"]','2026-01-01');`); }
   prepare(sql) {
     const db = this.sql;
     let args = [];
@@ -64,7 +69,7 @@ test('members can change only their own signup; legacy names and capacity are pr
  let body=await (await signups.GET(req('alice'))).json();assert.deepEqual(body.requests[0].names,['Earlier Name','Alice Example']);assert.equal(body.requests[0].joined,true);
  assert.equal((await signups.PUT(req('alice','PUT',{id:1,action:'join'}))).status,409);
  assert.equal((await signups.PUT(req('bob','PUT',{id:1,action:'join'}))).status,200);
- await db.prepare("INSERT INTO empire_members VALUES (3,'Charlie Example')").run();
+ await db.prepare("INSERT INTO empire_members(id,name) VALUES (3,'Charlie Example')").run();
  assert.equal((await signups.PUT(req('charlie','PUT',{id:1,action:'join'}))).status,409);
  assert.equal((await signups.PUT(new Request('https://club.test/api',{method:'PUT',headers:{'x-test-role':'bob','origin':'https://other.test','content-type':'application/json'},body:JSON.stringify({id:1,action:'leave'})}))).status,403);
  assert.equal((await signups.PUT(req('alice','PUT',{id:1,action:'leave',memberId:2}))).status,200);
@@ -77,12 +82,13 @@ test('members can change only their own signup; legacy names and capacity are pr
  body=await (await signups.GET(req('alice'))).json();assert.deepEqual(body.requests[0].names,[]);
 });
 
-test('duplicate cleanup does not discard a sheet with linked signups',async()=>{
- await db.prepare("INSERT INTO empire_player_requests VALUES (10,'Duplicate','2099-10-31',4,'[]','2026-01-01'),(11,'Duplicate','2099-10-31',4,'[]','2026-01-01')").run();
+test('reading sign-ups preserves legacy duplicate rows and saved names',async()=>{
+ await db.prepare("INSERT INTO empire_player_requests (id,match_name,match_date,players_required,names_json,created_at) VALUES (10,'Duplicate','2099-10-31',4,'[]','2026-01-01'),(11,'Duplicate','2099-10-31',4,'[]','2026-01-01')").run();
  assert.equal((await signups.PUT(req('alice','PUT',{id:11,action:'join'}))).status,200);
  const result=await (await signups.GET(req('admin'))).json();
  assert.ok(result.requests.some(request=>request.id===11 && request.names.includes('Alice Example')));
  assert.equal((await db.prepare('SELECT COUNT(*) AS count FROM empire_player_signups WHERE request_id = ?').bind(11).first()).count,1);
+ assert.ok(result.requests.some(request=>request.id===10));
 });
 
 test('multiple sessions save atomically and reject a conflict without partial bookings',async()=>{
@@ -207,6 +213,7 @@ test('sign-up match time and venue persist, members cannot alter them, and expir
  await db.prepare("UPDATE empire_player_requests SET match_date='2020-01-01' WHERE id=?").bind(id).run();
  assert.equal((await signups.PUT(req('bob','PUT',{id,action:'join'}))).status,409);
  assert.equal((await signups.PUT(req('alice','PUT',{id,action:'leave'}))).status,409);
- assert.equal((await(await signups.GET(req('alice'))).json()).requests.find(r=>r.id===id).expired,true);
+ assert.equal((await(await signups.GET(req('alice'))).json()).requests.find(r=>r.id===id),undefined);
+ assert.equal((await(await signups.GET(req('admin'))).json()).requests.find(r=>r.id===id).expired,true);
  assert.equal((await signups.POST(req('admin','POST',{match:'Invalid time',date:'2099-12-01',playersRequired:40,time:'29:30',venue:'Away'}))).status,400);
 });

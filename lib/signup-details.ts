@@ -1,9 +1,26 @@
-import type {D1Database} from '@cloudflare/workers-types';
-export type SignupDetails={time:string;venue:string};
-export function readSignupDetails(input:Record<string,unknown>,fallback:SignupDetails={time:'',venue:''}):SignupDetails{
- return {time:input.time===undefined?fallback.time:typeof input.time==='string'?input.time.trim():'invalid',venue:input.venue===undefined?fallback.venue:typeof input.venue==='string'?input.venue.trim():'invalid'};
+import { additiveColumns } from "./additive-columns";
+
+const ensureColumns = additiveColumns("empire_player_requests", [
+  ["fixture_id", "INTEGER"],
+  ["signup_limit", "INTEGER CHECK (signup_limit IS NULL OR signup_limit > 0)"],
+  ["start_time", "TEXT"],
+  ["venue", "TEXT"],
+  ["instructions", "TEXT NOT NULL DEFAULT ''"],
+  ["closed", "INTEGER NOT NULL DEFAULT 0"],
+  ["archived_at", "TEXT"],
+  ["revision", "TEXT NOT NULL DEFAULT ''"],
+]);
+
+export async function ensureSignupDetails(db: D1Database) {
+  await ensureColumns(db);
+  await db.batch([
+    db.prepare("CREATE TABLE IF NOT EXISTS empire_signup_details (request_id INTEGER PRIMARY KEY, start_time TEXT NOT NULL DEFAULT '', venue TEXT NOT NULL DEFAULT '')"),
+    db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS empire_signup_fixture_unique ON empire_player_requests (fixture_id)"),
+  ]);
 }
-export function validSignupDetails(details:SignupDetails){return (details.time===''||/^([01]\d|2[0-3]):[0-5]\d$/.test(details.time))&&['','Home','Away','Split'].includes(details.venue)}
-export async function ensureSignupDetails(db:D1Database){await db.prepare("CREATE TABLE IF NOT EXISTS empire_signup_details(request_id INTEGER PRIMARY KEY,start_time TEXT NOT NULL DEFAULT '',venue TEXT NOT NULL DEFAULT '')").run()}
-export async function getSignupDetails(db:D1Database,id:number):Promise<SignupDetails>{const row=await db.prepare('SELECT start_time,venue FROM empire_signup_details WHERE request_id=?').bind(id).first<{start_time:string;venue:string}>();return {time:row?.start_time??'',venue:row?.venue??''}}
-export async function saveSignupDetails(db:D1Database,id:number,details:SignupDetails){await db.prepare('INSERT INTO empire_signup_details(request_id,start_time,venue) VALUES(?,?,?) ON CONFLICT(request_id) DO UPDATE SET start_time=excluded.start_time,venue=excluded.venue').bind(id,details.time,details.venue).run()}
+
+export const signupLimit = "COALESCE(p.signup_limit, NULLIF(p.players_required, 0))";
+export const legacySignupCount = "CASE WHEN json_valid(p.names_json) THEN COALESCE(json_array_length(p.names_json), 0) ELSE 0 END";
+export const registeredSignupCount = "(SELECT COUNT(*) FROM empire_player_signups WHERE request_id = p.id)";
+export const actionableSignup = `p.closed = 0 AND p.archived_at IS NULL AND COALESCE(f.fixture_date, p.match_date) >= ?
+  AND (p.fixture_id IS NULL OR (f.id IS NOT NULL AND f.cancelled = 0))`;

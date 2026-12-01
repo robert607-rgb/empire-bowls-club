@@ -1,12 +1,8 @@
-import {
-  apiError,
-  cleanText,
-  getEmpireDatabase,
-  hasEmpireAccess,
-  readJson,
-  sameOrigin,
-  unauthorized,
-} from "../_server";
+import { clubToday, isClubDate } from "../../../../lib/club-date";
+import { ensureFixtureWorkflow, teamFixtureId } from "../../../../lib/fixture-workflow";
+import { ensureSignupDetails } from "../../../../lib/signup-details";
+import { apiError, cleanText, getEmpireDatabase, hasEmpireAccess, readJson, sameOrigin, unauthorized } from "../_server";
+import { ensureMemberOwnership } from "../member-ownership";
 
 const timeSlots = [
   { label: "10:00–12:00", start: 10 * 60, end: 12 * 60 },
@@ -27,55 +23,56 @@ type FixtureRow = {
   time_slot: string;
   booking_key: string;
   result_text: string | null;
-  created_at: string;
+  venue: string;
+  cancelled: number;
+  revision: string;
 };
 
-type ImportFixture = {
+type FixtureDetails = {
   date: string;
   time: string;
   opponent: string;
   competition: string;
   rinks: number | number[];
+  venue: string;
+  slot: string;
+  result: string;
 };
+
+function problem(error: string, status: number) {
+  return Response.json({ error }, { status, headers: { "cache-control": "no-store" } });
+}
 
 function readRinks(value: unknown): number | number[] | null {
   if (Array.isArray(value)) {
     const rinks = [...new Set(value.map(Number))].sort((a, b) => a - b);
-    return rinks.length && rinks.every((rink) => Number.isInteger(rink) && rink >= 1 && rink <= 6)
-      ? rinks
-      : null;
+    return rinks.length && rinks.every(rink => Number.isInteger(rink) && rink >= 1 && rink <= 6) ? rinks : null;
   }
   const count = Number(value);
   return Number.isInteger(count) && count >= 1 && count <= 6 ? count : null;
 }
 
 function fixtureSlot(time: string) {
-  const match = /^(\d{2}):(\d{2})$/.exec(time);
-  if (!match) return null;
-  const minutes = Number(match[1]) * 60 + Number(match[2]);
-  return timeSlots.find((slot) => minutes >= slot.start && minutes < slot.end)?.label ?? null;
-}
-
-function isFriday(date: string) {
-  return new Date(`${date}T12:00:00Z`).getUTCDay() === 5;
+  const [hours, minutes] = time.split(":").map(Number);
+  const total = hours * 60 + minutes;
+  return timeSlots.find(slot => total >= slot.start && total < slot.end)?.label ?? "";
 }
 
 function isMaintenanceSlot(date: string, timeSlot: string) {
-  return isFriday(date) && timeSlot === "10:00–12:00";
+  return timeSlot === "10:00–12:00" && new Date(`${date}T12:00:00Z`).getUTCDay() === 5;
 }
 
-function parseStoredRinks(value: string) {
+function storedRinks(value: string): number[] {
   try {
     const parsed: unknown = JSON.parse(value);
-    return Array.isArray(parsed)
-      ? parsed.map(Number).filter((rink) => Number.isInteger(rink) && rink >= 1 && rink <= 6)
-      : [];
+    if (Array.isArray(parsed)) return parsed.map(Number).filter(rink => Number.isInteger(rink) && rink >= 1 && rink <= 6);
   } catch {
-    return [];
+    // Older records remain visible even if their rink list is unreadable.
   }
+  return [];
 }
 
-function mapFixture(row: FixtureRow) {
+function mapFixture(row: FixtureRow, admin = false) {
   return {
     id: row.id,
     date: row.fixture_date,
@@ -83,42 +80,49 @@ function mapFixture(row: FixtureRow) {
     opponent: row.opponent,
     competition: row.competition,
     rinkCount: row.rink_count,
-    rinks: parseStoredRinks(row.rinks_json),
+    rinks: storedRinks(row.rinks_json),
+    venue: row.venue,
+    cancelled: Boolean(row.cancelled),
     result: row.result_text ?? "",
+    ...(admin ? { revision: row.revision } : {}),
   };
 }
 
-function readImportFixture(value: unknown): ImportFixture | null {
+function readFixture(value: unknown, previous?: FixtureRow): FixtureDetails | null {
   const input = value && typeof value === "object" ? value as Record<string, unknown> : {};
-  const date = cleanText(input.date, 10);
-  const time = cleanText(input.time, 5);
-  const opponent = cleanText(input.opponent, 160);
-  const competition = cleanText(input.competition, 160);
-  const rinks = readRinks(input.rinks);
-  if (
-    !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
-    !/^\d{2}:\d{2}$/.test(time) ||
-    !fixtureSlot(time) ||
-    !opponent ||
-    !competition ||
-    rinks === null
-  ) {
-    return null;
-  }
-  return { date, time, opponent, competition, rinks };
+  const date = input.date === undefined ? previous?.fixture_date ?? "" : cleanText(input.date, 40);
+  const time = input.time === undefined ? previous?.start_time ?? "" : cleanText(input.time, 40);
+  const opponent = input.opponent === undefined ? previous?.opponent ?? "" : cleanText(input.opponent, 160);
+  const competition = input.competition === undefined ? previous?.competition ?? "" : cleanText(input.competition, 160);
+  const venue = input.venue === undefined ? previous?.venue ?? "" : cleanText(input.venue, 80);
+  const rinks = readRinks(input.rinks === undefined && previous ? storedRinks(previous.rinks_json) : input.rinks);
+  const result = input.result === undefined ? previous?.result_text ?? "" : cleanText(input.result, 120);
+  const slot = venue === "Away" ? "" : fixtureSlot(time);
+  if (!isClubDate(date) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time) ||
+      (!slot && venue !== "Away") || !opponent || !competition || rinks === null) return null;
+  return { date, time, opponent, competition, venue, rinks, slot, result };
 }
 
-export async function GET() {
+function matchKey(fixture: Pick<FixtureDetails, "date" | "time" | "opponent" | "competition">) {
+  return [fixture.date, fixture.time, fixture.opponent.trim().toLowerCase(), fixture.competition.trim().toLowerCase()].join("\u0000");
+}
+
+function bookingConflict(error: unknown) {
+  if (String(error).toLowerCase().includes("unique")) {
+    return problem("A fixture or required rink slot is already booked. Nothing was changed.", 409);
+  }
+  return apiError(error);
+}
+
+export async function GET(request?: Request) {
   try {
     const db = await getEmpireDatabase();
-    const result = await db
-      .prepare(
-        "SELECT id, fixture_date, start_time, opponent, competition, rink_count, rinks_json, time_slot, booking_key, result_text, created_at FROM empire_fixtures ORDER BY fixture_date ASC, start_time ASC, opponent ASC",
-      )
-      .all<FixtureRow>();
+    await ensureFixtureWorkflow(db);
+    const admin = request?.headers.get("x-empire-admin") === "1" && await hasEmpireAccess(request, true);
+    const result = await db.prepare("SELECT * FROM empire_fixtures ORDER BY fixture_date, start_time, opponent").all<FixtureRow>();
     return Response.json(
-      { fixtures: (result.results ?? []).map(mapFixture) },
-      { headers: { "cache-control": "no-store" } },
+      { fixtures: result.results.map(row => mapFixture(row, admin)) },
+      { headers: admin ? { "cache-control": "private, no-store", vary: "Cookie", "x-robots-tag": "noindex" } : { "cache-control": "no-store" } },
     );
   } catch (error) {
     return apiError(error);
@@ -127,126 +131,173 @@ export async function GET() {
 
 export async function PUT(request: Request) {
   if (!(await hasEmpireAccess(request, true))) return unauthorized();
-  if (!sameOrigin(request)) return Response.json({ error: "Invalid request origin." }, { status: 403 });
+  if (!sameOrigin(request)) return problem("Invalid request origin.", 403);
   try {
     const input = await readJson(request);
     const id = Number(input.id);
-    const result = cleanText(input.result, 120);
-    if (!Number.isInteger(id)) {
-      return Response.json({ error: "Choose a valid fixture." }, { status: 400 });
-    }
+    if (!Number.isSafeInteger(id) || id < 1) return problem("Choose a valid fixture.", 400);
     const db = await getEmpireDatabase();
-    const current = await db
-      .prepare(
-        "SELECT id, fixture_date, start_time, opponent, competition, rink_count, rinks_json, time_slot, booking_key, result_text, created_at FROM empire_fixtures WHERE id = ?",
-      )
-      .bind(id)
-      .first<FixtureRow>();
-    if (!current) return Response.json({ error: "Fixture not found." }, { status: 404 });
-    await db
-      .prepare("UPDATE empire_fixtures SET result_text = ? WHERE id = ?")
-      .bind(result || null, id)
-      .run();
-    return Response.json({ fixture: mapFixture({ ...current, result_text: result || null }) });
+    await ensureFixtureWorkflow(db);
+    const current = await db.prepare("SELECT * FROM empire_fixtures WHERE id = ?").bind(id).first<FixtureRow>();
+    if (!current) return problem("Fixture not found.", 404);
+    const previousRevision = typeof input.revision === "string" ? input.revision : current.revision;
+    const revision = crypto.randomUUID();
+    if (!["date", "time", "opponent", "competition", "rinks", "venue", "cancelled"].some(field => field in input)) {
+      if (typeof input.result !== "string") return problem("Enter a result.", 400);
+      const updated = await db.prepare("UPDATE empire_fixtures SET result_text = ?, revision = ? WHERE id = ? AND revision = ? RETURNING *")
+        .bind(cleanText(input.result, 120) || null, revision, id, previousRevision).first<FixtureRow>();
+      return updated ? Response.json({ fixture: mapFixture(updated, true) }) : problem("This fixture changed. Reload it before saving.", 409);
+    }
+
+    const fixture = readFixture(input, current);
+    if (!fixture || !Array.isArray(fixture.rinks)) return problem("Enter a valid date, time, opponent, competition and at least one rink.", 400);
+    if (input.cancelled !== undefined && typeof input.cancelled !== "boolean") return problem("Choose a valid fixture status.", 400);
+    const cancelled = input.cancelled === undefined ? Boolean(current.cancelled) : input.cancelled;
+    const reserveRinks = !cancelled && fixture.venue !== "Away";
+    if (reserveRinks && isMaintenanceSlot(fixture.date, fixture.slot)) return problem("That time is in the protected Friday maintenance session.", 409);
+    if (cancelled) await ensureSignupDetails(db);
+
+    const updated = "EXISTS (SELECT 1 FROM empire_fixtures WHERE id = ? AND revision = ?)";
+    const results = await db.batch([
+      db.prepare(`UPDATE empire_fixtures SET fixture_date = ?, start_time = ?, opponent = ?, competition = ?,
+        rink_count = ?, rinks_json = ?, time_slot = ?, venue = ?, cancelled = ?, result_text = ?, revision = ?
+        WHERE id = ? AND revision = ? AND NOT EXISTS (SELECT 1 FROM empire_fixtures f
+          WHERE f.id != ? AND f.fixture_date = ? AND f.start_time = ? AND lower(trim(f.opponent)) = lower(trim(?))
+              AND lower(trim(f.competition)) = lower(trim(?)))`)
+        .bind(fixture.date, fixture.time, fixture.opponent, fixture.competition, fixture.rinks.length,
+          JSON.stringify(fixture.rinks), fixture.slot, fixture.venue, Number(cancelled), fixture.result || null,
+          revision, id, previousRevision, id, fixture.date, fixture.time, fixture.opponent, fixture.competition),
+      db.prepare(`DELETE FROM empire_bookings WHERE fixture_key = ? AND ${updated}`).bind(current.booking_key, id, revision),
+      ...(reserveRinks ? [db.prepare(`INSERT INTO empire_bookings (booking_date, rink_number, time_slot, booking_name, fixture_key, created_at)
+        SELECT ?, value, ?, ?, ?, ? FROM json_each(?) WHERE ${updated}`).bind(fixture.date, fixture.slot,
+        `${fixture.competition}: v ${fixture.opponent}`, current.booking_key, new Date().toISOString(), JSON.stringify(fixture.rinks), id, revision)] : []),
+      ...(cancelled ? [db.prepare(`UPDATE empire_player_requests SET closed = 1, revision = ? WHERE fixture_id = ? AND ${updated}`)
+        .bind(crypto.randomUUID(), id, id, revision)] : []),
+    ]);
+    if (!results[0].meta.changes) return problem("This fixture changed or a fixture with those details already exists. Nothing was changed.", 409);
+    const saved: FixtureRow = {
+      ...current, fixture_date: fixture.date, start_time: fixture.time, opponent: fixture.opponent, competition: fixture.competition,
+      rink_count: fixture.rinks.length, rinks_json: JSON.stringify(fixture.rinks), time_slot: fixture.slot, venue: fixture.venue,
+      cancelled: Number(cancelled), result_text: fixture.result || null, revision,
+    };
+    return Response.json({ fixture: mapFixture(saved, true) });
   } catch (error) {
-    return apiError(error);
+    return bookingConflict(error);
   }
 }
 
 export async function POST(request: Request) {
   if (!(await hasEmpireAccess(request, true))) return unauthorized();
-  if (!sameOrigin(request)) return Response.json({ error: "Invalid request origin." }, { status: 403 });
+  if (!sameOrigin(request)) return problem("Invalid request origin.", 403);
   try {
     const input = await readJson(request);
     if (!Array.isArray(input.fixtures) || !input.fixtures.length || input.fixtures.length > 200) {
-      return Response.json({ error: "Upload between 1 and 200 fixture rows at a time." }, { status: 400 });
+      return problem("Upload between 1 and 200 fixture rows at a time.", 400);
     }
-    const fixtures = input.fixtures.map(readImportFixture);
-    const invalidRow = fixtures.findIndex((fixture) => !fixture);
-    if (invalidRow >= 0) {
-      return Response.json({ error: `Row ${invalidRow + 2} needs a valid date, time, opponent, competition and 1–6 rinks.` }, { status: 400 });
-    }
-    const validFixtures = fixtures as ImportFixture[];
+    const fixtures = input.fixtures.map(value => readFixture(value));
+    const invalid = fixtures.findIndex(fixture => !fixture);
+    if (invalid >= 0) return problem(`Row ${invalid + 2} needs a valid date, time, opponent, competition and 1–6 rinks.`, 400);
+    const validFixtures = fixtures as FixtureDetails[];
     const duplicateRows = new Set<string>();
     for (const fixture of validFixtures) {
-      const key = `${fixture.date}\u0000${fixture.time}\u0000${fixture.opponent.trim().toLowerCase()}\u0000${fixture.competition.trim().toLowerCase()}`;
-      if (duplicateRows.has(key)) return Response.json({ error: `The spreadsheet includes the same fixture more than once (${fixture.opponent} on ${fixture.date}).` }, { status: 400 });
+      const key = matchKey(fixture);
+      if (duplicateRows.has(key)) return problem(`The spreadsheet includes the same fixture more than once (${fixture.opponent} on ${fixture.date}).`, 400);
       duplicateRows.add(key);
     }
 
     const db = await getEmpireDatabase();
-    const dates = [...new Set(validFixtures.map((fixture) => fixture.date))];
-    const placeholders = dates.map(() => "?").join(", ");
+    await ensureFixtureWorkflow(db);
+    const dates = JSON.stringify([...new Set(validFixtures.map(fixture => fixture.date))]);
     const [existingBookings, existingFixtures] = await Promise.all([
-      db.prepare(`SELECT booking_date, rink_number, time_slot FROM empire_bookings WHERE booking_date IN (${placeholders})`).bind(...dates).all<{ booking_date: string; rink_number: number; time_slot: string }>(),
-      db.prepare(`SELECT fixture_date, start_time, opponent, competition FROM empire_fixtures WHERE fixture_date IN (${placeholders})`).bind(...dates).all<Pick<FixtureRow, "fixture_date" | "start_time" | "opponent" | "competition">>(),
+      db.prepare("SELECT booking_date, rink_number, time_slot FROM empire_bookings WHERE booking_date IN (SELECT value FROM json_each(?))")
+        .bind(dates).all<{ booking_date: string; rink_number: number; time_slot: string }>(),
+      db.prepare("SELECT fixture_date, start_time, opponent, competition FROM empire_fixtures WHERE fixture_date IN (SELECT value FROM json_each(?))")
+        .bind(dates).all<Pick<FixtureRow, "fixture_date" | "start_time" | "opponent" | "competition">>(),
     ]);
     const occupied = new Map<string, Set<number>>();
-    for (const booking of existingBookings.results ?? []) {
+    for (const booking of existingBookings.results) {
       const key = `${booking.booking_date}\u0000${booking.time_slot}`;
       const rinks = occupied.get(key) ?? new Set<number>();
       rinks.add(booking.rink_number);
       occupied.set(key, rinks);
     }
-    const existingFixtureKeys = new Set(
-      (existingFixtures.results ?? []).map((fixture) =>
-        `${fixture.fixture_date}\u0000${fixture.start_time}\u0000${fixture.opponent.trim().toLowerCase()}\u0000${fixture.competition.trim().toLowerCase()}`,
-      ),
-    );
-    const prepared: Array<ImportFixture & { slot: string; rinks: number[]; bookingKey: string }> = [];
+    const savedKeys = new Set(existingFixtures.results.map(fixture => matchKey({ ...fixture, date: fixture.fixture_date, time: fixture.start_time })));
+    const prepared: Array<FixtureDetails & { rinks: number[]; bookingKey: string }> = [];
     for (const fixture of validFixtures) {
-      const slot = fixtureSlot(fixture.time);
-      if (!slot || isMaintenanceSlot(fixture.date, slot)) {
-        return Response.json({ error: `${fixture.opponent} on ${fixture.date} falls in the protected Friday maintenance session.` }, { status: 409 });
-      }
-      const fixtureKey = `${fixture.date}\u0000${fixture.time}\u0000${fixture.opponent.trim().toLowerCase()}\u0000${fixture.competition.trim().toLowerCase()}`;
-      if (existingFixtureKeys.has(fixtureKey)) {
-        return Response.json({ error: `${fixture.opponent} on ${fixture.date} is already in the fixture list.` }, { status: 409 });
-      }
-      const occupiedRinks = occupied.get(`${fixture.date}\u0000${slot}`) ?? new Set<number>();
+      if (isMaintenanceSlot(fixture.date, fixture.slot)) return problem(`${fixture.opponent} on ${fixture.date} falls in the protected Friday maintenance session.`, 409);
+      if (savedKeys.has(matchKey(fixture))) return problem(`${fixture.opponent} on ${fixture.date} is already in the fixture list.`, 409);
+      const key = `${fixture.date}\u0000${fixture.slot}`;
+      const occupiedRinks = occupied.get(key) ?? new Set<number>();
       const rinks = Array.isArray(fixture.rinks)
-        ? fixture.rinks
-        : [1, 2, 3, 4, 5, 6].filter((rink) => !occupiedRinks.has(rink)).slice(0, fixture.rinks);
-      if (rinks.length !== (Array.isArray(fixture.rinks) ? fixture.rinks.length : fixture.rinks) || rinks.some((rink) => occupiedRinks.has(rink))) {
-        return Response.json({ error: `There are not enough free rinks for ${fixture.opponent} on ${fixture.date} at ${fixture.time}. No fixtures were added.` }, { status: 409 });
+        ? fixture.rinks : [1, 2, 3, 4, 5, 6].filter(rink => !occupiedRinks.has(rink)).slice(0, fixture.rinks);
+      if (fixture.venue !== "Away") {
+        if (rinks.length !== (Array.isArray(fixture.rinks) ? fixture.rinks.length : fixture.rinks) || rinks.some(rink => occupiedRinks.has(rink))) {
+          return problem(`There are not enough free rinks for ${fixture.opponent} on ${fixture.date} at ${fixture.time}. No fixtures were added.`, 409);
+        }
+        rinks.forEach(rink => occupiedRinks.add(rink));
+        occupied.set(key, occupiedRinks);
       }
-      rinks.forEach((rink) => occupiedRinks.add(rink));
-      occupied.set(`${fixture.date}\u0000${slot}`, occupiedRinks);
-      prepared.push({ ...fixture, slot, rinks, bookingKey: crypto.randomUUID() });
+      prepared.push({ ...fixture, rinks, bookingKey: crypto.randomUUID() });
     }
+
     const createdAt = new Date().toISOString();
-    await db.batch(prepared.flatMap((fixture) => [
-      db.prepare("INSERT INTO empire_fixtures (fixture_date, start_time, opponent, competition, rink_count, rinks_json, time_slot, booking_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-        .bind(fixture.date, fixture.time, fixture.opponent, fixture.competition, fixture.rinks.length, JSON.stringify(fixture.rinks), fixture.slot, fixture.bookingKey, createdAt),
-      ...fixture.rinks.map((rink) =>
-        db.prepare("INSERT INTO empire_bookings (booking_date, rink_number, time_slot, booking_name, fixture_key, created_at) VALUES (?, ?, ?, ?, ?, ?)")
-          .bind(fixture.date, rink, fixture.slot, `${fixture.competition}: v ${fixture.opponent}`, fixture.bookingKey, createdAt),
-      ),
-    ]));
-    return Response.json({ imported: prepared.length, fixtures: prepared.map((fixture) => ({ date: fixture.date, opponent: fixture.opponent })) }, { status: 201 });
+    const rows = JSON.stringify(prepared);
+    await db.batch([
+      db.prepare(`INSERT INTO empire_fixtures (fixture_date, start_time, opponent, competition, rink_count, rinks_json, time_slot, booking_key, created_at, venue, result_text)
+        SELECT json_extract(value, '$.date'), json_extract(value, '$.time'), json_extract(value, '$.opponent'), json_extract(value, '$.competition'),
+          json_array_length(value, '$.rinks'), json_extract(value, '$.rinks'), json_extract(value, '$.slot'), json_extract(value, '$.bookingKey'),
+          ?, json_extract(value, '$.venue'), NULLIF(json_extract(value, '$.result'), '') FROM json_each(?)`).bind(createdAt, rows),
+      db.prepare(`INSERT INTO empire_bookings (booking_date, rink_number, time_slot, booking_name, fixture_key, created_at)
+        SELECT json_extract(row.value, '$.date'), rink.value, json_extract(row.value, '$.slot'),
+          json_extract(row.value, '$.competition') || ': v ' || json_extract(row.value, '$.opponent'),
+          json_extract(row.value, '$.bookingKey'), ?
+        FROM json_each(?) row JOIN json_each(row.value, '$.rinks') rink WHERE json_extract(row.value, '$.venue') != 'Away'`).bind(createdAt, rows),
+    ]);
+    return Response.json({ imported: prepared.length }, { status: 201 });
   } catch (error) {
-    if (String(error).toLowerCase().includes("unique")) {
-      return Response.json({ error: "One of those fixtures or rink slots was just added. Refresh the bookings and try again." }, { status: 409 });
-    }
-    return apiError(error);
+    return bookingConflict(error);
   }
 }
 
 export async function DELETE(request: Request) {
   if (!(await hasEmpireAccess(request, true))) return unauthorized();
-  if (!sameOrigin(request)) return Response.json({ error: "Invalid request origin." }, { status: 403 });
+  if (!sameOrigin(request)) return problem("Invalid request origin.", 403);
   try {
     const input = await readJson(request);
     const id = Number(input.id);
-    if (!Number.isInteger(id)) return Response.json({ error: "Choose a valid fixture." }, { status: 400 });
+    if (!Number.isSafeInteger(id) || id < 1) return problem("Choose a valid fixture.", 400);
     const db = await getEmpireDatabase();
-    const fixture = await db.prepare("SELECT booking_key FROM empire_fixtures WHERE id = ?").bind(id).first<{ booking_key: string }>();
-    if (!fixture) return Response.json({ error: "Fixture not found." }, { status: 404 });
-    await db.batch([
-      db.prepare("DELETE FROM empire_bookings WHERE fixture_key = ?").bind(fixture.booking_key),
-      db.prepare("DELETE FROM empire_fixtures WHERE id = ?").bind(id),
+    await ensureFixtureWorkflow(db);
+    await ensureSignupDetails(db);
+    await ensureMemberOwnership(db);
+    const fixture = await db.prepare("SELECT * FROM empire_fixtures WHERE id = ?").bind(id).first<FixtureRow>();
+    if (!fixture) return problem("Fixture not found.", 404);
+    const revision = typeof input.revision === "string" ? input.revision : fixture.revision;
+    const current = "EXISTS (SELECT 1 FROM empire_fixtures WHERE id = ? AND revision = ?)";
+    const now = new Date();
+    const results = await db.batch([
+      db.prepare(`DELETE FROM empire_bookings WHERE fixture_key = ? AND ${current}`).bind(fixture.booking_key, id, revision),
+      db.prepare(`INSERT OR IGNORE INTO empire_team_sheet_archives (sheet_id, archived_at)
+        SELECT s.id, ? FROM empire_team_sheets s WHERE ${teamFixtureId} = ? AND ${current}`).bind(now.toISOString(), id, id, revision),
+      db.prepare(`UPDATE empire_team_sheets AS s SET opponent = ?, competition = ?, match_date = ?,
+        rinks_json = json_remove(json_set(s.rinks_json, '$.fixtureRemoved', 1, '$.startTime', ?,
+          '$.venue', COALESCE(NULLIF(?, ''), json_extract(s.rinks_json, '$.venue'))), '$.fixtureId')
+        WHERE ${teamFixtureId} = ? AND ${current}`).bind(fixture.opponent, fixture.competition, fixture.fixture_date, fixture.start_time, fixture.venue, id, id, revision),
+      db.prepare(`UPDATE empire_player_requests SET fixture_id = NULL, match_name = ?, match_date = ?, start_time = ?,
+        venue = COALESCE(NULLIF(?, ''), venue), closed = 1, archived_at = COALESCE(archived_at, ?), revision = ?
+        WHERE fixture_id = ? AND (archived_at IS NOT NULL OR ? < ?) AND ${current}`)
+        .bind(`Empire v ${fixture.opponent}`, fixture.fixture_date, fixture.start_time, fixture.venue, now.toISOString(), crypto.randomUUID(), id,
+          fixture.fixture_date, clubToday(now), id, revision),
+      db.prepare(`DELETE FROM empire_player_signups WHERE request_id IN
+        (SELECT id FROM empire_player_requests WHERE fixture_id = ?) AND ${current}`).bind(id, id, revision),
+      db.prepare(`DELETE FROM empire_signup_details WHERE request_id IN
+        (SELECT id FROM empire_player_requests WHERE fixture_id = ?) AND ${current}`).bind(id, id, revision),
+      db.prepare(`DELETE FROM empire_player_requests WHERE fixture_id = ? AND ${current}`).bind(id, id, revision),
+      db.prepare("DELETE FROM empire_fixtures WHERE id = ? AND revision = ?").bind(id, revision),
     ]);
-    return Response.json({ removed: true });
+    return results.at(-1)?.meta.changes
+      ? Response.json({ removed: true })
+      : problem("This fixture changed. Reload it before deleting.", 409);
   } catch (error) {
     return apiError(error);
   }

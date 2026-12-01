@@ -47,3 +47,18 @@
 .member-notice-body { white-space: pre-wrap; overflow-wrap: anywhere; }
 .member-notices-list img { display: block; height: auto; max-width: 100%; }
 .member-updates { margin-top: 32px; }
+
+.fixture-admin-list li { flex-wrap: wrap; }
+.fixture-admin-actions, .team-archive-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.fixture-admin-list li > :is(.fixture-archive-confirm, .manual-fixture, .fixture-result-form) { flex: 1 1 100%; min-width: 0; }
+.fixture-archive-confirm { padding: 12px; background: #f0ead9; border-inline-start: 4px solid var(--gold); }
+.fixture-admin-list button, .team-archive-actions button, .team-archive-actions .button { min-height: 44px; }
+.team-sheet-archive { margin-top: 20px; }
+.team-sheet-archive summary { display: list-item; min-height: 44px; padding-block: 11px; cursor: pointer; }
+.team-sheet-archive .team-sheet-item { margin-block: 8px; }
+
+.fixture-list h3 { margin: 0; color: var(--paper); font: 800 27px/1.1 Georgia, serif; }
+.fixture-list p { margin-block: 0 5px; }
+.fixture-list .fixture-result, .fixture-list .fixture-result b { color: #e4ffef !important; }
+.fixture-list .fixture-result b { display: inline; }
+.past-fixture-list { margin-top: 32px; }
