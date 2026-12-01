@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import test from "node:test";
+import test, { after, before } from "node:test";
+import { createBuiltWorker } from "../scripts/validate-worker.mjs";
+
+let worker;
+before(async () => { worker = await createBuiltWorker(); });
+after(async () => { await worker?.dispose(); });
 
 function metadata(html) {
   const fields = new Map();
@@ -16,15 +21,10 @@ function metadata(html) {
 
 test("public section pages have matching page-specific sharing metadata", async () => {
   const image = "https://empirebowlsclub.co.uk/optimized/og-empire-clubhouse.jpg";
-  const workerUrl = new URL("../dist/server/index.js", import.meta.url);
-  workerUrl.searchParams.set("test", `${process.pid}-${Date.now()}`);
-  const { default: worker } = await import(workerUrl.href);
-  const env = { ASSETS: { fetch: async () => new Response("Not found", { status: 404 }) } };
-  const ctx = { waitUntil() {}, passThroughOnException() {} };
   const titles = new Set();
 
   for (const path of ["/about", "/news", "/gallery", "/sponsors", "/fixtures", "/play-bowls", "/contact"]) {
-    const response = await worker.fetch(new Request(`https://empirebowlsclub.co.uk${path}`, { headers: { accept: "text/html" } }), env, ctx);
+    const response = await worker.dispatchFetch(`https://empirebowlsclub.co.uk${path}`, { headers: { accept: "text/html" } });
     assert.equal(response.status, 200, path);
     const html = await response.text();
     const title = html.match(/<title>([^<]+)<\/title>/)?.[1];

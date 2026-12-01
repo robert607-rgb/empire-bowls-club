@@ -10,7 +10,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 test("public gallery data and server HTML expose real album content safely", async () => {
   const rows = [{ album_id: 1, album_title: "A & B bowls", album_description: "Our club day", album_created_at: "2026-01-01", photo_id: 7, photo_file_name: "day.webp", photo_created_at: "2026-01-02" }];
   let query = "";
-  globalThis.__galleryTestDb = { prepare(sql) { query = sql; return { all: async () => ({ results: rows }) }; } };
+  globalThis.__galleryTestDb = { prepare(sql) { query = sql; return { all: async () => ({ results: rows }), run: async () => ({ success: true }) }; } };
   const dataBundle = await build({ entryPoints: ["app/api/empire/gallery/gallery-data.ts"], bundle: true, platform: "node", format: "esm", write: false, plugins: [{ name: "test-db", setup(build) { build.onResolve({ filter: /^\.\.\/_server$/ }, () => ({ path: "server", namespace: "test" })); build.onLoad({ filter: /.*/, namespace: "test" }, () => ({ contents: "export const getEmpireDatabase = async () => globalThis.__galleryTestDb", loader: "js" })); } }] });
   const { listGalleryAlbums } = await import(`data:text/javascript;base64,${Buffer.from(dataBundle.outputFiles[0].text).toString("base64")}`);
   const albums = await listGalleryAlbums();

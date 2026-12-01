@@ -101,6 +101,52 @@ test("only grant holders can manage notices while members can read published upd
   assert.ok(notices.some((notice) => notice.id === id));
   assert.equal((await call(path, { cookie: memberCookie, asAdmin: true })).status, 401);
   assert.equal((await call(path, { method: "PUT", body: { ...body, id }, cookie: memberCookie })).status, 401);
+  const grants = "/api/empire/admin-access";
+  assert.equal((await call(grants, { method: "POST", cookie: adminCookie, body: { memberId: member.id, sections: ["notices"] } })).status, 200);
+  const delegated = await call("/api/empire/auth", { method: "POST", body: {
+    access: "member", firstName: "Morgan", code: loginCode ?? member.loginCode, adminMember: true,
+  } });
+  assert.equal(delegated.status, 200, await delegated.clone().text());
+  const delegateCookie = delegated.headers.get("set-cookie").split(";")[0];
+  assert.equal((await call(path, { method: "PUT", asAdmin: true, cookie: delegateCookie, body: { ...body, id, title: "Updated notice" } })).status, 200);
+  const { notices: updated } = await (await call(path, { cookie: memberCookie })).json();
+  assert.equal(updated.find((notice) => notice.id === id)?.title, "Updated notice");
+  assert.equal((await call(grants, { method: "POST", cookie: adminCookie, body: { memberId: member.id, sections: [] } })).status, 200);
+  assert.equal((await call(path, { cookie: delegateCookie, asAdmin: true })).status, 401);
   assert.equal((await call(path, { method: "DELETE", body: { id }, cookie: adminCookie })).status, 200);
   assert.deepEqual((await (await call(path, { cookie: memberCookie })).json()).notices, []);
+  const playingRoutes = ["bookings?date=2099-06-06", "competitions", "player-requests", "team-sheets", "team-sheets/availability"];
+  for (const route of playingRoutes) {
+    const denied = await call("/api/empire/" + route, { cookie: memberCookie });
+    assert.ok([401, 403].includes(denied.status), route + " denied to Social");
+  }
+  const { playing } = await (await call("/api/empire/member-home", { cookie: memberCookie })).json();
+  assert.equal(playing, false);
+});
+
+test("a Junior without email can sign in and book two rinks in one action", async () => {
+  const signup = await call("/api/empire/members", { method: "POST", cookie: adminCookie, body: {
+    name: "Riley Test", address: "Isolated test address", phone: "00000000000",
+    dateOfBirth: "2012-03-01", membershipType: "Junior member",
+  } });
+  assert.equal(signup.status, 201, await signup.clone().text());
+  const { member, loginCode } = await signup.json();
+  const code = loginCode ?? member.loginCode;
+  assert.match(code, /^\d{4}$/);
+  const login = await call("/api/empire/auth", { method: "POST", body: { access: "member", firstName: "Riley", code } });
+  assert.equal(login.status, 200, await login.clone().text());
+  const cookie = login.headers.get("set-cookie").split(";")[0];
+  assert.equal((await (await call("/api/empire/member-home", { cookie })).json()).playing, true);
+  const path = "/api/empire/bookings";
+  const bookingDate = "2099-06-06";
+  const selections = [{ rinkNumber: 1, timeSlot: "12:00–14:00" }, { rinkNumber: 3, timeSlot: "16:00–18:00" }];
+  const created = await call(path, { method: "POST", cookie, body: { bookingDate, bookingType: "Roll Up", selections } });
+  assert.equal(created.status, 201, await created.clone().text());
+  const conflict = await call(path, { method: "POST", cookie, body: { bookingDate, bookingType: "Roll Up",
+    selections: [selections[0], { rinkNumber: 2, timeSlot: "12:00–14:00" }],
+  } });
+  assert.equal(conflict.status, 409, await conflict.clone().text());
+  const { bookings } = await (await call(path + "?date=" + bookingDate, { cookie })).json();
+  assert.deepEqual(bookings.map(({ rinkNumber, timeSlot }) => ({ rinkNumber, timeSlot })), selections);
+  assert.ok(bookings.every((booking) => booking.canCancel));
 });

@@ -4973,7 +4973,8 @@ function AdminZone({
   const [files, setFiles] = useState<ClubFile[]>([]);
   const [galleryAlbums, setGalleryAlbums] = useState<GalleryAlbum[]>([]);
   const [teamSheets, setTeamSheets] = useState<TeamSheet[]>([]);
-  const [activeTab, setActiveTab] = useState<AdminTab>(sections?.[0] || "members");
+  const firstTab = ADMIN_SECTIONS.find(([id]) => !sections || sections.includes(id))?.[0] ?? "members";
+  const [activeTab, setActiveTab] = useState<AdminTab>(firstTab);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [newMemberLogin, setNewMemberLogin] = useState<{
@@ -5072,7 +5073,12 @@ function AdminZone({
   if (!sections) {
     adminTabs.push({ id: "security", label: "Security" }, { id: "admin-access", label: "Admin Access" });
   }
-  useEffect(()=>{if(sections?.length && !sections.includes(activeTab as AdminSection)){const timer=window.setTimeout(()=>setActiveTab(sections[0]),0);return()=>window.clearTimeout(timer)}},[activeTab,sections]);
+  useEffect(() => {
+    if (sections && !sections.includes(activeTab as AdminSection)) {
+      const timer = window.setTimeout(() => setActiveTab(firstTab), 0);
+      return () => window.clearTimeout(timer);
+    }
+  }, [activeTab, firstTab, sections]);
   useEffect(() => {
     const timer = window.setTimeout(() => {
       void refresh();

@@ -32,7 +32,7 @@ test("public homepage has no dead tracker and all display copies are packaged", 
 test("long cache rules cover only hashed public assets, never pages or APIs", () => {
   const headers = readFileSync("dist/client/_headers", "utf8");
   const paths = headers.split("\n").filter(line => line.startsWith("/"));
-  assert.ok(paths.length > 1);
+  assert.ok(paths.includes("/usage-assets/*"), "the explicit history asset cache rule is emitted");
   assert.ok(paths.length <= 100, "Stay within the static header rules limit");
   for (const path of paths) {
     if (path === "/usage-assets/*") continue;
