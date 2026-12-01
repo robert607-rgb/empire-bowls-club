@@ -1,6 +1,6 @@
 "use client";
 
-import { AdminNotices } from "./club-notices";
+import { AdminNotices, MemberUpdates } from "./club-notices";
 import { SponsorStrip, usePublishedSponsors } from "./sponsor-strip";
 import { TeamSheetScorecardButton } from "./team-sheet-scorecards";
 import "./gallery.css";
@@ -21,6 +21,8 @@ import AdminAccessTool from "./admin-access-tool";
 import type { AdminSection } from "../lib/empire-admin-access";
 import { ADMIN_SECTIONS } from "../lib/empire-admin-sections";
 import DirectoryEmail from "./directory-email";
+import { MemberHandoverActions, MemberRecovery } from "./member-credentials";
+import { membershipTypes, playerDirectorySections, type MembershipType } from "../lib/empire-membership";
 import { directorySearch as matchesDirectorySearch } from "../lib/directory-search";
 import { pagePaths } from "./site-pages";
 import type { GalleryAlbum, GalleryPhoto } from "./api/empire/gallery/gallery-data";
@@ -85,14 +87,13 @@ type FixtureImportRow = {
   competition: string;
   rinks: number | number[];
 };
-type Member = {
-  id: number;
-  name: string;
+type PlayerMember = { id: number; name: string };
+type MemberContact = PlayerMember & { phone: string; email: string };
+type Member = MemberContact & {
   dateOfBirth?: string;
   address?: string;
-  phone: string;
-  email: string;
-  membershipType: "Full member" | "Social member";
+  membershipType: MembershipType;
+  accountStatus: "active" | "inactive";
   gender?: string;
   createdAt: string;
   adminLocked?: boolean;
@@ -225,38 +226,6 @@ function openEmpireEnquiry(data: FormData) {
   (window as Window & { websiteUsageTrackGoal?: (goalName: string) => void })
     .websiteUsageTrackGoal?.("email-handoff");
   window.location.href = `mailto:${EMPIRE_CONTACT_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
-}
-
-function openMemberLoginEmail(member: {
-  name: string;
-  email: string;
-  loginCode: string;
-}) {
-  const fullName = member.name.trim();
-  const firstName = fullName.split(/\s+/)[0] || fullName;
-  const email = member.email.trim();
-  const loginCode = member.loginCode.trim();
-  if (!firstName || !email || !/^\d{4}$/.test(loginCode)) return;
-  const subject = "Your Empire Bowls Club Members Zone login details";
-  const body = [
-    `Hello ${firstName},`,
-    "",
-    "Welcome to Empire Bowls Club.",
-    "",
-    "Your Members Zone login details are:",
-    `Username: ${firstName}`,
-    `Four-digit member code: ${member.loginCode}`,
-    "",
-    "To sign in, open the Empire Bowls Club website and press Member Zone. Enter your first name and four-digit member code.",
-    "",
-    "In the Members Zone you can: book and manage rink bookings; view team sheets and match details; respond to player sign-up requests; and view club documents and the member directory.",
-    "",
-    "Please keep your code private. Contact the club secretary if you need a new one.",
-    "",
-    "Empire Bowls Club",
-    `Club contact: ${EMPIRE_CONTACT_EMAIL}`,
-  ].join("\n");
-  window.location.href = `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 }
 
 const fixtureMessage =
@@ -2198,7 +2167,9 @@ function MemberZone({
 }) {
   const [date, setDate] = useState(today());
   const [bookings, setBookings] = useState<Booking[]>([]);
-  const [members, setMembers] = useState<Member[]>([]);
+  const [members, setMembers] = useState<MemberContact[]>([]);
+  const [playerMembers, setPlayerMembers] = useState<PlayerMember[]>([]);
+  const [playing, setPlaying] = useState(false);
   const [files, setFiles] = useState<ClubFile[]>([]);
   const [teamSheets, setTeamSheets] = useState<TeamSheet[]>([]);
   const [selected, setSelected] = useState<{
@@ -2210,18 +2181,37 @@ function MemberZone({
   const [bookingType, setBookingType] = useState("Roll Up");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
-  const [memberTab, setMemberTab] = useState<
-    "bookings" | "team" | "players" | "documents" | "directory" | "competitions" | "unavailability"
-  >("bookings");
+  const tabs = [
+    { id: "bookings", panel: "bookings", label: "Rink Booking", playing: true },
+    { id: "directory", panel: "directory", label: "Members directory" },
+    { id: "competitions", panel: "competitions", label: "Competitions", playing: true },
+    { id: "players", panel: "player-requests", label: "Sign Up", playing: true },
+    { id: "unavailability", panel: "unavailability", label: "My Unavailability", playing: true },
+    { id: "team", panel: "team-sheets", label: "Team Sheets", playing: true },
+    { id: "documents", panel: "documents", label: "Documents" },
+    { id: "updates", panel: "updates", label: "Updates" },
+  ] as const;
+  const availableTabs = tabs.filter((tab) => !("playing" in tab) || playing);
+  const [selectedTab, setMemberTab] = useState<(typeof tabs)[number]["id"] | null>(null);
+  const memberTab = availableTabs.find((tab) => tab.id === selectedTab)?.id ?? availableTabs[0].id;
   const [directorySearch, setDirectorySearch] = useState("");
   const headers = useMemo(() => apiHeaders("member", password), [password]);
   const refresh = useCallback(async () => {
     try {
       const data=await loadMemberHome(date,headers);
       setIdentity(data.member);setAlerts(data.alerts);
+      setPlaying("playing" in data ? data.playing === true : true);
+      setPlayerMembers("playerMembers" in data && Array.isArray(data.playerMembers) ? data.playerMembers : []);
       setBookings(data.bookings);setMembers(data.members);setFiles(data.files);setTeamSheets(data.sheets);
       setError("");
     } catch {
+      setPlaying(false);
+      setIdentity(null);
+      setAlerts([]);
+      setMembers([]);
+      setPlayerMembers([]);
+      setFiles([]);
+      setTeamSheets([]);
       setError("We could not refresh the members area. Please try again.");
     }
   }, [date, headers]);
@@ -2310,68 +2300,27 @@ function MemberZone({
           <p className="eyebrow">Members Zone</p>
           <h1>{identity ? `Hello ${identity.name}.` : "Welcome to the club."}</h1>
           <p>
-            Book a rink, see the latest notices and find key club information in
-            one place.
+            {playing ? "Book a rink, check team selections and find key club information." : "Find club updates, documents and member contacts."}
           </p>
         </div>
         <button className="outline" type="button" onClick={onLeave}>
           Leave area
         </button>
       </div>
-      {!!alerts.length&&<section className="member-selection-alerts" aria-label="Your match selections">{alerts.filter(alert=>alert.date>=clubToday()).map(alert=><div key={alert.id}><b>{alert.role==='reserve'?'You are a reserve':'You have been selected'} for Empire v {alert.opponent}</b><span>{displayDate(alert.date)} · {alert.competition}{alert.startTime ? ` · ${alert.startTime}` : ''}{alert.venue ? ` · ${alert.venue}` : ''}</span><button type="button" className="outline" onClick={()=>setMemberTab('team')}>View team sheets</button></div>)}</section>}
+      {playing&&!!alerts.length&&<section className="member-selection-alerts" aria-label="Your match selections">{alerts.filter(alert=>alert.date>=clubToday()).map(alert=><div key={alert.id}><b>{alert.role==='reserve'?'You are a reserve':'You have been selected'} for Empire v {alert.opponent}</b><span>{displayDate(alert.date)} · {alert.competition}{alert.startTime ? ` · ${alert.startTime}` : ''}{alert.venue ? ` · ${alert.venue}` : ''}</span><button type="button" className="outline" onClick={()=>setMemberTab('team')}>View team sheets</button></div>)}</section>}
       <div
         className="member-area-tabs"
         role="tablist"
         aria-label="Members area sections"
       >
-        <button className={memberTab === "bookings" ? "active" : ""} role="tab" aria-selected={memberTab === "bookings"} aria-controls="member-bookings" onClick={()=>setMemberTab("bookings")}>Rink bookings</button>
-        <button className={memberTab === "unavailability" ? "active" : ""} role="tab" aria-selected={memberTab === "unavailability"} aria-controls="member-unavailability" onClick={() => setMemberTab("unavailability")}>My unavailability</button>
-        <button
-          className={memberTab === "competitions" ? "active" : ""}
-          role="tab"
-          aria-selected={memberTab === "competitions"}
-          aria-controls="member-competitions"
-          onClick={() => setMemberTab("competitions")}
-        >
-          Competitions
-        </button>
-        <button
-          className={memberTab === "team" ? "active" : ""}
-          role="tab"
-          aria-selected={memberTab === "team"}
-          aria-controls="member-team-sheets"
-          onClick={() => setMemberTab("team")}
-        >
-          Team sheets
-        </button>
-        <button
-          className={memberTab === "players" ? "active" : ""}
-          role="tab"
-          aria-selected={memberTab === "players"}
-          aria-controls="member-player-requests"
-          onClick={() => setMemberTab("players")}
-        >
-          Players required
-        </button>
-        <button
-          className={memberTab === "documents" ? "active" : ""}
-          role="tab"
-          aria-selected={memberTab === "documents"}
-          aria-controls="member-documents"
-          onClick={() => setMemberTab("documents")}
-        >
-          Club documents
-        </button>
-        <button
-          className={memberTab === "directory" ? "active" : ""}
-          role="tab"
-          aria-selected={memberTab === "directory"}
-          aria-controls="member-directory"
-          onClick={() => setMemberTab("directory")}
-        >
-          Club directory
-        </button>
+        {availableTabs.map((tab) => (
+          <button key={tab.id} className={memberTab === tab.id ? "active" : ""} type="button" role="tab"
+            aria-selected={memberTab === tab.id} aria-controls={`member-${tab.panel}`} onClick={() => setMemberTab(tab.id)}>
+            {tab.label}
+          </button>
+        ))}
       </div>
+      {error && memberTab !== "bookings" && <Status type="error" message={error} />}
       {memberTab === "bookings" && <section className="booking-panel" id="member-bookings" role="tabpanel">
         <div className="booking-head">
           <div>
@@ -2487,7 +2436,7 @@ function MemberZone({
       </section>}
       {memberTab === "bookings" ? null : memberTab === "competitions" ? (
         <section className="member-content" id="member-competitions">
-          <CompetitionTool members={members} />
+          <CompetitionTool members={playerMembers} />
         </section>
       ) : memberTab === "team" ? (
         <section className="member-content" id="member-team-sheets">
@@ -2514,7 +2463,11 @@ function MemberZone({
           />
         </section>
       ) : (
-        <section className="directory" id="member-directory">
+        memberTab === "updates" ? (
+          <section className="member-updates" id="member-updates" role="tabpanel">
+            <MemberUpdates />
+          </section>
+        ) : <section className="directory" id="member-directory" role="tabpanel">
           <div className="directory-head">
             <p className="eyebrow">Member directory</p>
             <h2>Club contact details</h2>
@@ -2529,14 +2482,13 @@ function MemberZone({
               />
             </label>
           </div>
-          <DirectoryEmail members={members} />
           <div className="directory-list member-contact-rows">
             {visibleMembers.length ? (
               visibleMembers.map((member) => (
                 <article key={member.id}>
                   <b>{member.name}</b>
-                  <div><span>Email</span>{member.email?<a href={`mailto:${member.email}`}>{member.email}</a>:<span>Not provided</span>}</div>
-                  <div><span>Contact number</span>{member.phone?<a href={`tel:${member.phone.replaceAll(" ", "")}`}>{member.phone}</a>:<span>Not provided</span>}</div>
+                  <div>{member.email && <a href={`mailto:${encodeURIComponent(member.email)}`}>{member.email}</a>}</div>
+                  <div>{member.phone && <a href={`tel:${member.phone.replaceAll(" ", "")}`}>{member.phone}</a>}</div>
                 </article>
               ))
             ) : members.length ? (
@@ -2915,7 +2867,39 @@ function AdminMemberOverview({
   const [memberSearch,setMemberSearch]=useState("");
   const [categoryFilter,setCategoryFilter]=useState("all");
   const [statusFilter,setStatusFilter]=useState("all");
-  const ordered = members.filter(member => matchesDirectorySearch(member,memberSearch) && (categoryFilter === "all" || member.membershipType === categoryFilter) && (statusFilter === "all" || (member.loginCodeStatus === "not-issued" ? "inactive" : "active") === statusFilter)).sort((a, b) => {
+  const [ripMembers, setRipMembers] = useState<Member[]>([]);
+  const [ripError, setRipError] = useState("");
+  const [loadingRip, setLoadingRip] = useState(false);
+  const viewingRip = categoryFilter === "RIP";
+  useEffect(() => {
+    if (!viewingRip) return;
+    const controller = new AbortController();
+    const load = async () => {
+      setLoadingRip(true);
+      setRipError("");
+      try {
+        const response = await fetch("/api/empire/members?view=rip", {
+          headers: apiHeaders("admin", password), cache: "no-store", signal: controller.signal,
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error);
+        if (!controller.signal.aborted) setRipMembers(result.members);
+      } catch {
+        if (!controller.signal.aborted) setRipError("We could not load the RIP directory.");
+      } finally {
+        if (!controller.signal.aborted) setLoadingRip(false);
+      }
+    };
+    const timer = window.setTimeout(() => void load(), 0);
+    const reload = () => void load();
+    window.addEventListener(EMPIRE_DATA_UPDATED_EVENT, reload);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+      window.removeEventListener(EMPIRE_DATA_UPDATED_EVENT, reload);
+    };
+  }, [password, viewingRip]);
+  const ordered = (viewingRip ? ripMembers : members).filter(member => matchesDirectorySearch(member,memberSearch) && (categoryFilter === "all" || member.membershipType === categoryFilter) && (viewingRip || statusFilter === "all" || member.accountStatus === statusFilter)).sort((a, b) => {
     if (sort === "membershipType")
       return (
         a.membershipType.localeCompare(b.membershipType) ||
@@ -2928,22 +2912,23 @@ function AdminMemberOverview({
   const remove = async (member: Member) => {
     if (!window.confirm(`Deactivate ${member.name}’s login? Their record and playing history will be retained.`))
       return;
-    const response = await fetch("/api/empire/members", {
-      method: "DELETE",
-      headers: {
-        ...apiHeaders("admin", password),
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({ id: member.id }),
-    });
-    if (!response.ok) {
-      onMessage("We could not remove that member.");
-      return;
+    try {
+      const response = await fetch("/api/empire/members", {
+        method: "DELETE",
+        headers: { ...apiHeaders("admin", password), "content-type": "application/json" },
+        body: JSON.stringify({ id: member.id }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error);
+      onChange(members.map((item) => item.id === member.id
+        ? { ...item, accountStatus: "inactive", loginCode: "", loginCodeStatus: "not-issued" }
+        : item));
+      if (editing?.id === member.id) setEditing(null);
+      onMessage(`${member.name}’s login has been deactivated. Their record has been retained.`);
+      notifyEmpireDataUpdated();
+    } catch (failure) {
+      onMessage(failure instanceof Error ? failure.message : "We could not deactivate that membership.");
     }
-    onChange(members.map((item) => item.id === member.id ? { ...item, loginCode: "", loginCodeStatus: "not-issued" } : item));
-    if (editing?.id === member.id) setEditing(null);
-    onMessage(`${member.name}’s login has been deactivated. Their record has been retained.`);
-    notifyEmpireDataUpdated();
   };
   const update = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -2964,13 +2949,18 @@ function AdminMemberOverview({
         setEditError(result.error || "We could not update that member.");
         return;
       }
-      onChange(
-        members.map((member) =>
-          member.id === editing.id
-            ? { ...result.member, loginCode: result.loginCode ?? member.loginCode, loginCodeStatus: result.loginCode ? "available" : member.loginCodeStatus }
-            : member,
-        ),
-      );
+      const saved: Member = {
+        ...editing,
+        ...result.member,
+        loginCode: result.member.accountStatus === "active" ? editing.loginCode : "",
+        loginCodeStatus: result.member.accountStatus === "active" ? editing.loginCodeStatus : "not-issued",
+      };
+      if (saved.membershipType === "RIP") {
+        onChange(members.filter((item) => item.id !== saved.id));
+      } else {
+        onChange([...members.filter((item) => item.id !== saved.id), saved]);
+        setRipMembers((current) => current.filter((item) => item.id !== saved.id));
+      }
       setEditing(null);
       onMessage(`${result.member.name} has been updated in the member directory.`);
       notifyEmpireDataUpdated();
@@ -2978,30 +2968,22 @@ function AdminMemberOverview({
       setEditError("We could not update that member. Please try again.");
     }
   };
-  const regenerateCode = async (member: Member) => {
-    if (!window.confirm(`Issue a new four-digit login code for ${member.name}? Their current code will stop working.`)) return;
+  const reactivate = async (member: Member) => {
     try {
       const response = await fetch("/api/empire/members", {
         method: "PATCH",
-        headers: {
-          ...apiHeaders("admin", password),
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({ id: member.id }),
+        headers: { ...apiHeaders("admin", password), "content-type": "application/json" },
+        body: JSON.stringify({ id: member.id, action: "reactivate" }),
       });
       const result = await response.json();
-      if (!response.ok) {
-        onMessage(result.error || "We could not issue a new member login code.");
-        return;
-      }
-      onMessage(`${member.name}’s passcode has been updated in their member record.`);
-      onChange(
-        members.map((item) =>
-          item.id === member.id ? { ...item, loginCode: result.loginCode, loginCodeStatus: "available" } : item,
-        ),
-      );
-    } catch {
-      onMessage("We could not issue a new member login code. Please try again.");
+      if (!response.ok) throw new Error(result.error);
+      onChange(members.map((item) => item.id === member.id
+        ? { ...item, accountStatus: "active", loginCode: result.loginCode, loginCodeStatus: result.loginCodeStatus }
+        : item));
+      onMessage(`${member.name}’s membership has been reactivated.`);
+      notifyEmpireDataUpdated();
+    } catch (failure) {
+      onMessage(failure instanceof Error ? failure.message : "We could not reactivate that membership.");
     }
   };
   return (
@@ -3009,7 +2991,7 @@ function AdminMemberOverview({
       <summary>
         <span className="eyebrow">Member records</span>
         <b>Members overview</b>
-        <span className="members-count">{members.length} members</span>
+        <span className="members-count">{viewingRip ? `${ripMembers.length} RIP records` : `${members.filter((member) => member.accountStatus === "active").length} active members`}</span>
       </summary>
       <div className="admin-members-panel">
         <div className="admin-members-toolbar">
@@ -3018,8 +3000,8 @@ function AdminMemberOverview({
           </p>
           <div className="admin-members-controls">
             <label>Search members<input type="search" value={memberSearch} onChange={event=>setMemberSearch(event.target.value)} placeholder="Name, email or phone" /></label>
-            <label>Membership<select value={categoryFilter} onChange={event=>setCategoryFilter(event.target.value)}><option value="all">All memberships</option><option>Full member</option><option>Social member</option></select></label>
-            <label>Login status<select value={statusFilter} onChange={event=>setStatusFilter(event.target.value)}><option value="all">All records</option><option value="active">Active logins</option><option value="inactive">Inactive logins</option></select></label>
+            <label>Membership<select value={categoryFilter} onChange={event=>setCategoryFilter(event.target.value)}><option value="all">All memberships</option>{membershipTypes.filter((type) => type !== "RIP").map((type) => <option key={type}>{type}</option>)}<option value="RIP">RIP directory</option></select></label>
+            <label>Login status<select disabled={viewingRip} value={statusFilter} onChange={event=>setStatusFilter(event.target.value)}><option value="all">All records</option><option value="active">Active logins</option><option value="inactive">Inactive logins</option></select></label>
 
             <label>
               Sort by
@@ -3034,18 +3016,20 @@ function AdminMemberOverview({
             </label>
           </div>
         </div>
-        {ordered.length ? (
+        {ripError && viewingRip ? <Status type="error" message={ripError} /> : loadingRip && viewingRip ? <p role="status">Loading RIP records…</p> : ordered.length ? (
           <div className="empire-member-cards">
             {ordered.map(member => <article className="empire-member-card" key={member.id}>
-              <div className="empire-member-heading"><div><h3>{member.name}</h3><span className="member-badge">{member.membershipType}</span></div><div className="empire-member-code"><span>Login code</span><code>{member.adminLocked ? "Main admin only" : member.loginCode || (member.loginCodeStatus === "unavailable" ? "Unavailable" : "Not issued")}</code><small>{member.adminLocked ? "Protected admin account" : member.loginCodeStatus === "not-issued" ? "Inactive login" : "Active login"}</small></div></div>
-              <div className="empire-member-contact"><a href={`mailto:${member.email}`}>{member.email}</a><a href={`tel:${member.phone.replaceAll(" ", "")}`}>{member.phone}</a></div>
+              <div className="empire-member-heading"><div><h3>{member.name}</h3><span className="member-badge">{member.membershipType}</span></div><div className="empire-member-code"><span>Login code</span><code>{member.adminLocked ? "Main admin only" : member.loginCode || (member.loginCodeStatus === "unavailable" ? "Unavailable" : "—")}</code><small>{member.adminLocked ? "Protected admin account" : member.accountStatus === "inactive" ? "Inactive login" : "Active login"}</small></div></div>
+              <div className="empire-member-contact">{member.email && <a href={`mailto:${encodeURIComponent(member.email)}`}>{member.email}</a>}{member.phone && <a href={`tel:${member.phone.replaceAll(" ", "")}`}>{member.phone}</a>}</div>
               <dl className="empire-member-facts"><div><dt>{selectionYear} games</dt><dd>{gamesByMember.get(member.id) ?? 0}</dd></div><div><dt>Date of birth</dt><dd>{formatDateOfBirth(member.dateOfBirth)}</dd></div><div><dt>Date joined</dt><dd>{formatJoinedDate(member.createdAt)}</dd></div></dl>
-              {member.loginCodeStatus === "unavailable" && <p className="empire-code-note">The saved code cannot be displayed. Their current login may still work; creating a new code replaces it.</p>}
+              {member.loginCodeStatus === "unavailable" && <p className="empire-code-note">The current code cannot be displayed. The member can continue using their code or contact the main administrator for recovery.</p>}
               <div className="empire-member-actions">
                 <button disabled={member.adminLocked} type="button" onClick={()=>{setEditing({...member,address:member.address??""});setEditError("")}}>Edit details</button>
-                <button type="button" disabled={member.adminLocked||!member.loginCode} onClick={()=>{if(member.loginCode)openMemberLoginEmail({name:member.name,email:member.email,loginCode:member.loginCode})}}>Welcome email</button>
-                <button disabled={member.adminLocked} type="button" onClick={()=>void regenerateCode(member)}>{member.loginCodeStatus === "not-issued" ? "Reactivate & issue code" : "Reset passcode"}</button>
-                {member.loginCodeStatus !== "not-issued" && <button disabled={member.adminLocked} className="empire-deactivate" type="button" onClick={()=>void remove(member)}>Deactivate</button>}
+                {!member.adminLocked && member.accountStatus === "active" && member.loginCode &&
+                  <MemberHandoverActions key={member.loginCode} member={{ ...member, loginCode: member.loginCode }} />}
+                {member.membershipType !== "RIP" && (member.accountStatus === "inactive"
+                  ? <button disabled={member.adminLocked} type="button" onClick={() => void reactivate(member)}>Reactivate</button>
+                  : <button disabled={member.adminLocked} className="empire-deactivate" type="button" onClick={() => void remove(member)}>Deactivate</button>)}
               </div>
               {editing?.id===member.id && <div className="empire-member-edit">                          <form onSubmit={update}>
                             <div className="member-edit-heading">
@@ -3083,8 +3067,7 @@ function AdminMemberOverview({
                                     })
                                   }
                                 >
-                                  <option>Full member</option>
-                                  <option>Social member</option>
+                                  {membershipTypes.map((type) => <option key={type}>{type}</option>)}
                                 </select>
                               </label>
                               <label>
@@ -3112,7 +3095,7 @@ function AdminMemberOverview({
                                 onChange={(event) =>
                                   setEditing({ ...editing, address: event.target.value })
                                 }
-                                required
+                                required={editing.membershipType !== "RIP"}
                                 maxLength={500}
                               />
                             </label>
@@ -3126,7 +3109,7 @@ function AdminMemberOverview({
                                   onChange={(event) =>
                                     setEditing({ ...editing, phone: event.target.value })
                                   }
-                                  required
+                                  required={editing.membershipType !== "RIP"}
                                   maxLength={40}
                                 />
                               </label>
@@ -3139,7 +3122,6 @@ function AdminMemberOverview({
                                   onChange={(event) =>
                                     setEditing({ ...editing, email: event.target.value })
                                   }
-                                  required
                                   maxLength={160}
                                 />
                               </label>
@@ -3152,50 +3134,10 @@ function AdminMemberOverview({
             </article>)}
           </div>
         ) : (
-          <p className="empty">No members have been added yet.</p>
+          <p className="empty">{viewingRip ? "No RIP records match the current search." : "No members match the current filters."}</p>
         )}
       </div>
     </details>
-  );
-}
-
-function MemberLoginEmailCard({
-  member,
-  onDismiss,
-}: {
-  member: { name: string; email: string; loginCode: string };
-  onDismiss: () => void;
-}) {
-  const firstName = member.name.trim().split(/\s+/)[0] || member.name.trim();
-  return (
-    <section className="admin-card member-login-email-card">
-      <p className="eyebrow">New member access</p>
-      <h2>Email login details to {member.name}</h2>
-      <p>
-        A ready-to-send email is prepared for <b>{member.email}</b>. It includes
-        the username <b>{firstName}</b>, their four-digit code and what they can
-        do in the Members Zone.
-      </p>
-      <p className="member-login-preview">
-        <b>Username:</b> {firstName} &nbsp;·&nbsp; <b>Four-digit code:</b> {member.loginCode}
-      </p>
-      <p className="form-help">
-        The draft opens in the admin’s default email app. Select the secretary
-        mailbox, if needed, and press Send when you are happy with it.
-      </p>
-      <div className="member-login-email-actions">
-        <button
-          className="primary"
-          type="button"
-          onClick={() => openMemberLoginEmail(member)}
-        >
-          Open email draft
-        </button>
-        <button className="text-button" type="button" onClick={onDismiss}>
-          Dismiss
-        </button>
-      </div>
-    </section>
   );
 }
 
@@ -3206,7 +3148,7 @@ function AdminTeamSheetManager({
   onChange,
   onMessage,
 }: {
-  members: Member[];
+  members: PlayerMember[];
   sheets: TeamSheet[];
   password: string;
   onChange: (sheets: TeamSheet[]) => void;
@@ -3253,8 +3195,8 @@ function AdminTeamSheetManager({
     return () => controller.abort();
   }, [matchDate, password]);
   const unavailableIds = new Set(unavailable.date === matchDate ? unavailable.memberIds : []);
-  const labelMember = (member: Member) => member.name + (unavailableIds.has(member.id) ? " — Not Available" : "");
-  const orderedMembers = members.filter(member => member.loginCodeStatus !== "not-issued").sort((a, b) => a.name.localeCompare(b.name));
+  const labelMember = (member: PlayerMember) => member.name + (unavailableIds.has(member.id) ? " — Not Available" : "");
+  const orderedMembers = [...members].sort((a, b) => a.name.localeCompare(b.name));
   const assignedMemberIds = new Set(
     [...rinks.flatMap((rink) => rink.memberIds).filter((id): id is number => id !== null), ...reserveIds],
   );
@@ -4093,7 +4035,7 @@ function AdminGalleryPanel({
   );
 }
 
-function AdminBookings({ password, members }: { password: string; members: Member[] }) {
+function AdminBookings({ password, members }: { password: string; members: PlayerMember[] }) {
   const [date, setDate] = useState(today());
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [selected, setSelected] = useState<{rink:number; slots:string[]}|null>(null);
@@ -5175,6 +5117,8 @@ function AdminZone({
   sections?: AdminSection[];
 }) {
   const [members, setMembers] = useState<Member[]>([]);
+  const [playerMembers, setPlayerMembers] = useState<PlayerMember[]>([]);
+  const [newMembershipType, setNewMembershipType] = useState<MembershipType>("Full member");
   const [committeeMembers, setCommitteeMembers] = useState<CommitteeMember[]>([]);
   const [files, setFiles] = useState<ClubFile[]>([]);
   const [galleryAlbums, setGalleryAlbums] = useState<GalleryAlbum[]>([]);
@@ -5186,6 +5130,7 @@ function AdminZone({
     name: string;
     email: string;
     loginCode: string;
+    membershipType: MembershipType;
   } | null>(null);
   const headers = useMemo(() => apiHeaders("admin", password), [password]);
   useEffect(() => {
@@ -5227,6 +5172,7 @@ function AdminZone({
       (!sections || sections.includes("documents") ? fetch("/api/empire/uploads", { headers }) : Promise.resolve(Response.json({files:[]}))),
       (!sections || sections.includes("team-sheets") ? fetch("/api/empire/team-sheets", { headers }) : Promise.resolve(Response.json({sheets:[]}))),
       fetch("/api/empire/gallery", { headers }),
+      (!sections || playerDirectorySections.some((section) => sections.includes(section)) ? fetch("/api/empire/members?view=players", { headers }) : Promise.resolve(Response.json({ members: [] }))),
     ]);
     const failed: string[] = [];
     const read = async <T,>(
@@ -5244,13 +5190,15 @@ function AdminZone({
         return null;
       }
     };
-    const [memberResult, committeeResult, fileResult, teamSheetResult, galleryResult] = results;
+    const [memberResult, committeeResult, fileResult, teamSheetResult, galleryResult, playerResult] = results;
     const memberData = await read<{ members?: Member[] }>(memberResult, "members");
     const committeeData = await read<{ members?: CommitteeMember[] }>(committeeResult, "committee");
     const fileData = await read<{ files?: ClubFile[] }>(fileResult, "documents");
     const teamSheetData = await read<{ sheets?: TeamSheet[] }>(teamSheetResult, "team sheets");
     const galleryData = await read<{ albums?: GalleryAlbum[] }>(galleryResult, "gallery");
+    const playerData = await read<{ members?: PlayerMember[] }>(playerResult, "playing members");
     if (memberData) setMembers(memberData.members ?? []);
+    if (playerData) setPlayerMembers(playerData.members ?? []);
     if (committeeData) setCommitteeMembers(committeeData.members ?? []);
     if (fileData) setFiles(fileData.files ?? []);
     if (teamSheetData) setTeamSheets(teamSheetData.sheets ?? []);
@@ -5262,7 +5210,7 @@ function AdminZone({
     );
   }, [headers,sections]);
   const sectionCounts: Partial<Record<AdminSection, number>> = {
-    members: members.filter((member) => member.loginCodeStatus !== "not-issued").length,
+    members: members.filter((member) => member.accountStatus === "active").length,
     committee: committeeMembers.length,
     "team-sheets": teamSheets.length,
     gallery: galleryAlbums.length,
@@ -5279,7 +5227,12 @@ function AdminZone({
     const timer = window.setTimeout(() => {
       void refresh();
     }, 0);
-    return () => window.clearTimeout(timer);
+    const onUpdate = () => void refresh();
+    window.addEventListener(EMPIRE_DATA_UPDATED_EVENT, onUpdate);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener(EMPIRE_DATA_UPDATED_EVENT, onUpdate);
+    };
   }, [refresh]);
   const addMember = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -5302,22 +5255,23 @@ function AdminZone({
         ...result.member,
         loginCode: result.loginCode,
       };
-      setMembers((current) =>
-        [...current.filter((member) => member.id !== createdMember.id), createdMember].sort(
-          (a, b) => a.name.localeCompare(b.name),
-        ),
-      );
-      setNewMemberLogin({
+      if (createdMember.membershipType !== "RIP") {
+        setMembers((current) =>
+          [...current.filter((member) => member.id !== createdMember.id), createdMember].sort(
+            (a, b) => a.name.localeCompare(b.name),
+          ),
+        );
+      }
+      setNewMemberLogin(createdMember.loginCode ? {
         name: createdMember.name,
         email: createdMember.email,
-        loginCode: createdMember.loginCode ?? "",
-      });
+        membershipType: createdMember.membershipType,
+        loginCode: createdMember.loginCode,
+      } : null);
       formElement.reset();
-      setMessage(
-        `${createdMember.name} has been added. Use the button below to prepare their login email.`,
-      );
+      setNewMembershipType("Full member");
+      setMessage(`${createdMember.name} has been added.`);
       notifyEmpireDataUpdated();
-      void refresh();
       return;
     } catch {
       setError("The member could not be added. Please try again.");
@@ -5396,8 +5350,9 @@ function AdminZone({
         <section className="admin-summary" aria-label="Membership totals">
           {[
             ["Active members", sectionCounts.members],
-            ["Full members", members.filter((member) => member.loginCodeStatus !== "not-issued" && member.membershipType === "Full member").length],
-            ["Social members", members.filter((member) => member.loginCodeStatus !== "not-issued" && member.membershipType === "Social member").length],
+            ["Full members", members.filter((member) => member.accountStatus === "active" && member.membershipType === "Full member").length],
+            ["Junior members", members.filter((member) => member.accountStatus === "active" && member.membershipType === "Junior member").length],
+            ["Social members", members.filter((member) => member.accountStatus === "active" && member.membershipType === "Social member").length],
           ].map(([label, total]) => (
             <article key={label}><span>{label}</span><b>{total}</b></article>
           ))}
@@ -5432,7 +5387,7 @@ function AdminZone({
           aria-labelledby="admin-tab-members"
           hidden={activeTab !== "members"}
         >
-          <div className="empire-members-email"><DirectoryEmail members={members} /></div>
+          <div className="empire-members-email"><DirectoryEmail members={members.filter((member) => member.accountStatus === "active")} /></div>
           <div className="empire-members-layout">
             <div className="empire-members-create">
           <form className="admin-card admin-card-members admin-add-member" onSubmit={addMember}>
@@ -5444,20 +5399,20 @@ function AdminZone({
             </label>
             <label>
               Home address
-              <textarea name="address" required maxLength={500} />
+              <textarea name="address" required={newMembershipType !== "RIP"} maxLength={500} />
             </label>
             <div className="form-columns">
               <label>
                 Date of birth
-                <input name="dateOfBirth" type="date" required max={today()} />
+                <input name="dateOfBirth" type="date" required={newMembershipType !== "RIP"} max={today()} />
               </label>
               <label>
                 Phone number
-                <input name="phone" type="tel" required maxLength={40} />
+                <input name="phone" type="tel" required={newMembershipType !== "RIP"} maxLength={40} />
               </label>
               <label>
-                Email address
-                <input name="email" type="email" required maxLength={160} />
+                Email address (optional)
+                <input name="email" type="email" maxLength={160} />
               </label>
             </div>
             <label>
@@ -5466,9 +5421,8 @@ function AdminZone({
             </label>
             <label>
               Membership type
-              <select name="membershipType" defaultValue="Full member">
-                <option>Full member</option>
-                <option>Social member</option>
+              <select name="membershipType" value={newMembershipType} onChange={(event) => setNewMembershipType(event.target.value as MembershipType)}>
+                {membershipTypes.map((type) => <option key={type}>{type}</option>)}
               </select>
             </label>
             <button className="primary" type="submit">
@@ -5476,10 +5430,13 @@ function AdminZone({
             </button>
           </form>
           {newMemberLogin && (
-            <MemberLoginEmailCard
-              member={newMemberLogin}
-              onDismiss={() => setNewMemberLogin(null)}
-            />
+            <section className="admin-card member-login-email-card">
+              <h2>Sign-in details for {newMemberLogin.name}</h2>
+              <div className="empire-member-actions">
+                <MemberHandoverActions key={newMemberLogin.loginCode} member={newMemberLogin} />
+                <button type="button" onClick={() => setNewMemberLogin(null)}>Dismiss</button>
+              </div>
+            </section>
           )}
             </div>
             <div className="empire-members-directory">
@@ -5506,13 +5463,13 @@ function AdminZone({
           aria-labelledby="admin-tab-competitions"
           hidden={activeTab !== "competitions"}
         >
-          {activeTab === "competitions" && <CompetitionTool members={members} admin />}
+          {activeTab === "competitions" && <CompetitionTool members={playerMembers} admin />}
         </section>
         )}
 
         {activeTab === "bookings" && (
         <section className="admin-tab-panel" id="admin-panel-bookings" role="tabpanel" aria-labelledby="admin-tab-bookings" hidden={activeTab !== "bookings"}>
-          {activeTab === "bookings" && <><AdminBookings password={password} members={members} /><RinkUsage /></>}
+          {activeTab === "bookings" && <><AdminBookings password={password} members={playerMembers} /><RinkUsage /></>}
         </section>
         )}
 
@@ -5525,7 +5482,7 @@ function AdminZone({
           hidden={activeTab !== "team-sheets"}
         >
           <AdminTeamSheetManager
-            members={members}
+            members={playerMembers}
             sheets={teamSheets}
             password={password}
             onChange={setTeamSheets}
@@ -5745,6 +5702,7 @@ function AdminZone({
               setMessage(nextMessage);
             }}
           />
+          {!sections && <MemberRecovery onRecovered={notifyEmpireDataUpdated} />}
         </section>
         )}
       </div>

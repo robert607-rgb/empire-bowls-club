@@ -46,3 +46,4 @@
 .member-notices-list article { padding: 16px; border: 1px solid var(--line); background: white; }
 .member-notice-body { white-space: pre-wrap; overflow-wrap: anywhere; }
 .member-notices-list img { display: block; height: auto; max-width: 100%; }
+.member-updates { margin-top: 32px; }

@@ -107,12 +107,14 @@ function uploadedFile(file: File) {
 }
 
 export async function GET(request: Request) {
-  if (!(await hasEmpireAccess(request))) return unauthorized();
   try {
+    const session = await getEmpireSession(request);
+    if (!session) return unauthorized();
     const db = await getEmpireDatabase();
     const result = await db
       .prepare(
-        "SELECT id, category, title, description, file_name, object_key, content_type, created_at FROM empire_uploads ORDER BY created_at DESC, id DESC",
+        `SELECT id, category, title, description, file_name, object_key, content_type, created_at FROM empire_uploads
+          ${session.playing === false ? "WHERE category = 'club_document'" : ""} ORDER BY created_at DESC, id DESC`,
       )
       .all<UploadRow>();
     return Response.json(

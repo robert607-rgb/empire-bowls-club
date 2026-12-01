@@ -1,5 +1,6 @@
 import { apiError, getEmpireDatabase, hasEmpireAccess, unauthorized } from "../../_server";
 import { parseRoster, publishedRoster } from "../../../../../lib/team-roster";
+import { playingMemberSql } from "../../../../../lib/empire-membership";
 
 const headers = { "cache-control": "private, no-store", vary: "Cookie", "x-robots-tag": "noindex" };
 export async function GET(request: Request) {
@@ -13,7 +14,7 @@ export async function GET(request: Request) {
     const roster = parseRoster(row.rinks_json);
     const ids = [...new Set([...roster.rinks.flatMap(rink=>rink.memberIds),...roster.reserveIds])].filter(id=>Number.isSafeInteger(id)&&id>0);
     if (!ids.length) return Response.json({addresses:[],missing:0},{headers});
-    const records = (await db.prepare(`SELECT id,email FROM empire_members WHERE id IN (${ids.map(()=>'?').join(',')})`).bind(...ids).all<{id:number;email:string}>()).results ?? [];
+    const records = (await db.prepare(`SELECT m.id,m.email FROM empire_members m WHERE m.id IN (SELECT value FROM json_each(?)) AND ${playingMemberSql("m")}`).bind(JSON.stringify(ids)).all<{id:number;email:string}>()).results ?? [];
     const byId = new Map(records.map(record=>[record.id,record.email || '']));
     const addresses:string[] = []; const seen=new Set<string>(); let missing=0;
     for(const memberId of ids){const email=(byId.get(memberId)||'').trim();if(!/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(email)){missing++;continue;}const key=email.toLowerCase();if(!seen.has(key)){seen.add(key);addresses.push(email);}}

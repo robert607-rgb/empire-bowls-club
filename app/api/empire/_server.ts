@@ -1,5 +1,6 @@
 import {createMemberAndCredential,type NewMember} from "./member-create";
-import { memberSections, requestSection } from "../../../lib/empire-admin-access";
+import { accessReady, memberSections, requestSection } from "../../../lib/empire-admin-access";
+import { activeMemberSql, playingMembership, playerDirectorySections, type RecoveryReason } from "../../../lib/empire-membership";
 import { decodeMemberLoginCodes } from "./member-code-display";
 
 export type EmpireAccess = "member" | "admin";
@@ -60,7 +61,9 @@ type MemberCredentialRow = {
   code_fingerprint: string;
 };
 type MemberCodeKeyRow = { secret: string };
-type SessionRow = { access: EmpireAccess; expires_at: string; member_id: number | null; delegated?: boolean };
+type SessionRow = { access: EmpireAccess; expires_at: string; member_id: number | null; delegated?: boolean; playing?: boolean };
+
+const playingRoutes = new Set(["bookings", "rink-usage", "competitions", "player-requests", "team-sheets"]);
 
 function hex(bytes: Uint8Array) {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -141,9 +144,8 @@ async function encryptMemberLoginCode(db: D1Database, code: string) {
   return `${hex(iv)}:${hex(new Uint8Array(encrypted))}`;
 }
 
-async function decryptMemberLoginCode(db: D1Database, value: string) {
+async function decryptMemberLoginCode(key: CryptoKey, value: string) {
   const [ivHex, encryptedHex] = value.split(":");
-  const key = await memberCodeKey(db, ["decrypt"]);
   const decrypted = await crypto.subtle.decrypt(
     { name: "AES-GCM", iv: bytesFromHex(ivHex ?? "") },
     key,
@@ -200,13 +202,98 @@ async function createUniqueMemberLoginCode(db: D1Database, memberId: number, rep
   throw new Error("Could not create a unique member login code.");
 }
 
-export async function createMemberWithLogin(member:NewMember){
-  const db=await getEmpireDatabase();
+async function generateMemberCredential(db: D1Database) {
+  const code = newMemberLoginCode();
+  const salt = hex(crypto.getRandomValues(new Uint8Array(18)));
+  const hash = await passwordHash(code, salt);
+  const encryptedCode = await encryptMemberLoginCode(db, code);
+  const fingerprint = await memberCodeFingerprint(db, code);
+  return { code, salt, hash, encryptedCode, fingerprint };
+}
+
+function codeCollision(error: unknown) {
+  return String(error).includes("empire_member_credentials.code_fingerprint");
+}
+
+export async function createMemberWithLogin(member: NewMember) {
+  const db = await getEmpireDatabase();
+  if (member.membershipType === "RIP") return { id: await createMemberAndCredential(db, member, null), code: "" };
   for(let attempt=0;attempt<100;attempt++){
-    const code=newMemberLoginCode(),salt=hex(crypto.getRandomValues(new Uint8Array(18)));
-    const material={salt,hash:await passwordHash(code,salt),encryptedCode:await encryptMemberLoginCode(db,code),fingerprint:await memberCodeFingerprint(db,code)};
-    try {return {id:await createMemberAndCredential(db,member,material),code};}
-    catch(error){if(!String(error).includes("empire_member_credentials.code_fingerprint"))throw error;}
+    const material = await generateMemberCredential(db);
+    try {return {id:await createMemberAndCredential(db,member,material),code:material.code};}
+    catch(error){if(!codeCollision(error))throw error;}
+  }
+  throw new Error("Could not create a unique member login code.");
+}
+
+export async function memberDeactivationStatements(db: D1Database, memberId: number) {
+  const statements = [
+    db.prepare(`INSERT OR IGNORE INTO empire_inactive_members (member_id, deactivated_at)
+      SELECT id, ? FROM empire_members WHERE id = ?`).bind(new Date().toISOString(), memberId),
+    db.prepare("DELETE FROM empire_session_delegates WHERE token IN (SELECT token FROM empire_session_members WHERE member_id = ?)").bind(memberId),
+    db.prepare("DELETE FROM empire_sessions WHERE token IN (SELECT token FROM empire_session_members WHERE member_id = ?)").bind(memberId),
+    db.prepare("DELETE FROM empire_session_members WHERE member_id = ?").bind(memberId),
+  ];
+  if (await accessReady(db)) statements.push(db.prepare("DELETE FROM empire_admin_access WHERE member_id = ?").bind(memberId));
+  return statements;
+}
+
+export async function reactivateEmpireMember(db: D1Database, memberId: number) {
+  const member = await db.prepare(`SELECT m.membership_type, c.member_id AS credential_id FROM empire_members m
+    LEFT JOIN empire_member_credentials c ON c.member_id = m.id WHERE m.id = ?`).bind(memberId)
+    .first<{ membership_type: string; credential_id: number | null }>();
+  if (!member || member.membership_type.trim().toUpperCase() === "RIP") return false;
+  const activate = db.prepare(`DELETE FROM empire_inactive_members WHERE member_id = ? AND EXISTS (
+    SELECT 1 FROM empire_members m JOIN empire_member_credentials c ON c.member_id = m.id
+    WHERE m.id = ? AND upper(trim(m.membership_type)) <> 'RIP')`).bind(memberId, memberId);
+  if (member.credential_id !== null) {
+    await activate.run();
+  } else {
+    // Legacy deactivation removed the credential. Issue the first available code without ever replacing one.
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const material = await generateMemberCredential(db);
+      const now = new Date().toISOString();
+      const insert = db.prepare(`INSERT INTO empire_member_credentials
+        (member_id, salt, code_hash, encrypted_code, code_fingerprint, created_at, updated_at)
+        SELECT m.id, ?, ?, ?, ?, ?, ? FROM empire_members m
+        WHERE m.id = ? AND upper(trim(m.membership_type)) <> 'RIP'
+        ON CONFLICT(member_id) DO NOTHING`).bind(material.salt, material.hash, material.encryptedCode, material.fingerprint, now, now, memberId);
+      try {
+        await db.batch([insert, activate]);
+        break;
+      } catch (error) {
+        if (!codeCollision(error) || attempt === 99) throw error;
+      }
+    }
+  }
+  return !!await db.prepare(`SELECT 1 FROM empire_members m WHERE m.id = ? AND ${activeMemberSql("m")}`).bind(memberId).first();
+}
+
+export async function recoverEmpireMemberCode(db: D1Database, memberId: number, reason: RecoveryReason) {
+  const current = await db.prepare(`SELECT c.code_hash, c.code_fingerprint FROM empire_members m
+    JOIN empire_member_credentials c ON c.member_id = m.id WHERE m.id = ? AND ${activeMemberSql("m")}`).bind(memberId)
+    .first<Pick<MemberCredentialRow, "code_hash" | "code_fingerprint">>();
+  if (!current) return null;
+  if (reason === "unavailable") {
+    const [display] = await readMemberLoginCodes([memberId]);
+    if (display?.status === "available") return null;
+  }
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const material = await generateMemberCredential(db);
+    if (material.fingerprint === current.code_fingerprint) continue;
+    const now = new Date().toISOString();
+    try {
+      const [updated] = await db.batch([
+        db.prepare(`UPDATE empire_member_credentials SET salt = ?, code_hash = ?, encrypted_code = ?, code_fingerprint = ?, updated_at = ?
+          WHERE member_id = ? AND code_hash = ? AND EXISTS (SELECT 1 FROM empire_members m WHERE m.id = ? AND ${activeMemberSql("m")})`)
+          .bind(material.salt, material.hash, material.encryptedCode, material.fingerprint, now, memberId, current.code_hash, memberId),
+        db.prepare(`INSERT INTO empire_member_code_recoveries (member_id, reason, recovered_at) SELECT ?, ?, ? WHERE changes() = 1`)
+          .bind(memberId, reason, now),
+      ]);
+      return updated.meta.changes === 1 ? material.code : null;
+    } catch (error) {
+      if (!codeCollision(error)) throw error;
+    }
   }
   throw new Error("Could not create a unique member login code.");
 }
@@ -251,10 +338,14 @@ export async function readMemberLoginCodes(memberIds: number[]) {
   if (!memberIds.length) return [] as Array<{ memberId: number; code: string; status: "available" | "unavailable" }>;
   const db = await getEmpireDatabase();
   const result = await db
-    .prepare(`SELECT member_id, encrypted_code FROM empire_member_credentials WHERE member_id IN (${memberIds.map(() => "?").join(", ")})`)
-    .bind(...memberIds)
+    .prepare("SELECT member_id, encrypted_code FROM empire_member_credentials WHERE member_id IN (SELECT value FROM json_each(?))")
+    .bind(JSON.stringify(memberIds))
     .all<{ member_id: number; encrypted_code: string }>();
-  return decodeMemberLoginCodes(result.results ?? [], (value) => decryptMemberLoginCode(db, value));
+  const key = await memberCodeKey(db, ["decrypt"]).catch(() => null);
+  return decodeMemberLoginCodes(result.results ?? [], (value) => {
+    if (!key) throw new Error("Member login codes cannot be displayed.");
+    return decryptMemberLoginCode(key, value);
+  });
 }
 
 function timingSafeStringEqual(left: string, right: string) {
@@ -310,24 +401,38 @@ export async function getEmpireSession(request: Request): Promise<SessionRow | n
   if (!/^[a-f0-9-]{36}$/i.test(token)) return null;
   const db = await getEmpireDatabase();
   const row = await db
-    .prepare(`SELECT s.access, s.expires_at, CASE WHEN c.member_id IS NOT NULL THEN m.id ELSE NULL END AS member_id, CASE WHEN da.token IS NULL THEN 0 ELSE 1 END AS delegated
+    .prepare(`SELECT s.access, s.expires_at,
+      CASE WHEN c.member_id IS NOT NULL AND upper(trim(m.membership_type)) <> 'RIP' AND i.member_id IS NULL THEN m.id ELSE NULL END AS member_id,
+      m.membership_type, CASE WHEN da.token IS NULL THEN 0 ELSE 1 END AS delegated
       FROM empire_sessions s
       LEFT JOIN empire_session_members sm ON sm.token = s.token
       LEFT JOIN empire_session_delegates da ON da.token = s.token
       LEFT JOIN empire_members m ON m.id = sm.member_id
+      LEFT JOIN empire_inactive_members i ON i.member_id = m.id
       LEFT JOIN empire_member_credentials c ON c.member_id = m.id AND c.code_hash = sm.credential_hash
       WHERE s.token = ?`)
     .bind(token)
-    .first<SessionRow>();
+    .first<SessionRow & { membership_type: string | null }>();
   if (!row || new Date(row.expires_at).getTime() <= Date.now() || (row.access === "member" && row.member_id === null)) {
     await db.batch([db.prepare("DELETE FROM empire_sessions WHERE token = ?").bind(token), db.prepare("DELETE FROM empire_session_members WHERE token = ?").bind(token), db.prepare("DELETE FROM empire_session_delegates WHERE token = ?").bind(token)]);
     return null;
   }
-  if(row.access === "member" && row.delegated && row.member_id !== null && request.headers.get("x-empire-admin") === "1") {
-    const section=requestSection(request);
-    if(section && (await memberSections(db,row.member_id)).includes(section)) return {...row,access:"admin"};
+  const { membership_type, ...session } = row;
+  if (session.access === "admin") return session;
+  session.playing = playingMembership(membership_type);
+  const url = new URL(request.url);
+  let endpoint = url.pathname.split("/")[3] ?? "";
+  try { endpoint = decodeURIComponent(endpoint); } catch { return null; }
+  if (session.delegated && session.member_id !== null && request.headers.get("x-empire-admin") === "1") {
+    const section = requestSection(request);
+    const sections = await memberSections(db, session.member_id);
+    if (section && sections.includes(section)) return { ...session, access: "admin" };
+    if (request.method === "GET" && endpoint === "members" && url.searchParams.get("view") === "players" && playerDirectorySections.some((entry) => sections.includes(entry))) {
+      return { ...session, access: "admin" };
+    }
   }
-  return row;
+  if (!session.playing && playingRoutes.has(endpoint)) return null;
+  return session;
 }
 
 export async function getEmpireAccess(request: Request): Promise<EmpireAccess | null> {
@@ -403,7 +508,7 @@ export async function authenticateEmpireMember(request: Request, firstName: stri
       `SELECT m.id, c.salt, c.code_hash
        FROM empire_members m
        INNER JOIN empire_member_credentials c ON c.member_id = m.id
-       WHERE lower(substr(trim(m.name), 1, instr(trim(m.name) || ' ', ' ') - 1)) = ?`,
+       WHERE lower(substr(trim(m.name), 1, instr(trim(m.name) || ' ', ' ') - 1)) = ? AND ${activeMemberSql("m")}`,
     )
     .bind(firstNameKey)
     .all<MemberCredentialRow & { id: number }>();
@@ -483,6 +588,16 @@ export async function getEmpireDatabase() {
         secret TEXT NOT NULL,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
+      )`),
+      runtime.DB.prepare(`CREATE TABLE IF NOT EXISTS empire_inactive_members (
+        member_id INTEGER PRIMARY KEY,
+        deactivated_at TEXT NOT NULL
+      )`),
+      runtime.DB.prepare(`CREATE TABLE IF NOT EXISTS empire_member_code_recoveries (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        member_id INTEGER NOT NULL,
+        reason TEXT NOT NULL,
+        recovered_at TEXT NOT NULL
       )`),
       runtime.DB.prepare(`CREATE TABLE IF NOT EXISTS empire_committee (
         id INTEGER PRIMARY KEY AUTOINCREMENT,

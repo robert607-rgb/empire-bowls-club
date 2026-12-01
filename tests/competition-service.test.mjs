@@ -9,7 +9,7 @@ const schemaBundle = await build({ entryPoints: ['lib/competition-schema.ts'], b
 const { COMPETITION_SCHEMA, ensureCompetitionSchema } = await import('data:text/javascript;base64,' + Buffer.from(schemaBundle.outputFiles[0].text).toString('base64'));
 
 class DB {
-  constructor() { this.sql = new DatabaseSync(':memory:'); this.sql.exec('CREATE TABLE empire_members (id INTEGER PRIMARY KEY, name TEXT NOT NULL)'); for (let id=1; id<=260; id++) this.sql.prepare('INSERT INTO empire_members VALUES (?,?)').run(id,`Member ${id}`); this.sql.exec('CREATE TABLE empire_member_credentials(member_id INTEGER PRIMARY KEY); INSERT INTO empire_member_credentials SELECT id FROM empire_members'); for (const ddl of COMPETITION_SCHEMA) this.sql.exec(ddl); }
+  constructor() { this.sql = new DatabaseSync(':memory:'); this.sql.exec("CREATE TABLE empire_members (id INTEGER PRIMARY KEY, name TEXT NOT NULL, membership_type TEXT NOT NULL DEFAULT 'Full member')"); for (let id=1; id<=260; id++) this.sql.prepare('INSERT INTO empire_members(id,name) VALUES (?,?)').run(id,`Member ${id}`); this.sql.exec('CREATE TABLE empire_member_credentials(member_id INTEGER PRIMARY KEY); INSERT INTO empire_member_credentials SELECT id FROM empire_members; CREATE TABLE empire_inactive_members(member_id INTEGER PRIMARY KEY,deactivated_at TEXT NOT NULL)'); for (const ddl of COMPETITION_SCHEMA) this.sql.exec(ddl); }
   prepare(sql) { const db=this.sql; let args=[]; return { bind(...values) {args=values; return this;}, async all() {return {results:db.prepare(sql).all(...args)};}, async first() {return db.prepare(sql).get(...args) ?? null;}, async run() {const result=db.prepare(sql).run(...args);return {meta:{changes:Number(result.changes)}};} }; }
   async batch(statements) { this.sql.exec('BEGIN'); try {const result=[]; for (const statement of statements) result.push(await statement.run()); this.sql.exec('COMMIT'); return result;} catch(error) {this.sql.exec('ROLLBACK');throw error;} }
 }
@@ -112,3 +112,17 @@ test('member deadline is enforced but admins can add entries after it',async()=>
 });
 
 test('inactive members cannot be added to new competitions',async()=>{const db=new DB();db.sql.prepare('DELETE FROM empire_member_credentials WHERE member_id=1').run();await assert.rejects(()=>mutate(db,admin,{action:'createCompetition',name:'Inactive check',playingFormat:'singles',memberIds:[1,2]}),e=>e instanceof CompetitionError&&e.status===400)});
+
+test('a fixed draw rejects a now-ineligible partner and preserves their registration', async () => {
+ const db = new DB();
+ const result = await competitionMutation(db, admin, {
+  action: 'createCompetition', name: 'Fixed pair eligibility', format: 'knockout', playingFormat: 'pairs', openEntries: true,
+ }, '2026-12-01');
+ const competitionId = result.id;
+ await competitionMutation(db, admin, {action:'competitionEntry',competitionId,memberId:1,partnerIds:[2]}, '2026-12-01');
+ await competitionMutation(db, admin, {action:'competitionEntry',competitionId,memberId:3,partnerIds:[4]}, '2026-12-01');
+ db.sql.prepare("UPDATE empire_members SET membership_type = 'Social member' WHERE id = 2").run();
+ await assert.rejects(() => competitionMutation(db, admin, {action:'competitionDraw',competitionId}, '2026-12-01'), /Withdraw ineligible entries/);
+ assert.equal(db.sql.prepare('SELECT count(*) n FROM empire_competition_entries WHERE competition_id = ?').get(competitionId).n, 2);
+ assert.equal(db.sql.prepare('SELECT count(*) n FROM empire_competition_matches WHERE competition_id = ?').get(competitionId).n, 0);
+});

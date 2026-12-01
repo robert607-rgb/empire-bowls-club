@@ -21,3 +21,11 @@
 .empire-members-email .directory-email{margin:0;border:1px solid #c8c7b7;border-radius:12px;background:#f3eddd;color:#18394c}
 @media(max-width:1050px){.admin-zone .empire-members-layout{grid-template-columns:1fr}}
 @media(max-width:600px){.empire-members-create .form-columns,.empire-members-directory .admin-members-controls{grid-template-columns:1fr}.empire-members-create .form-columns>label:last-child{grid-column:auto}}
+.zone-shell .member-contact-rows{gap:8px}
+.zone-shell .member-contact-rows>article{padding:10px 14px;gap:10px 16px}
+.zone-shell .member-contact-rows>article>b{font-size:1rem}
+.zone-shell .member-contact-rows>article div:empty{display:none}
+.empire-member-actions>a.outline{display:inline-flex;align-items:center;min-height:44px;padding:10px 15px}
+.empire-handover-details{flex-basis:100%;min-width:0}
+.empire-handover-details textarea{width:100%;resize:vertical}
+.empire-handover-details [role="status"]{margin-inline-start:.5rem}

@@ -14,7 +14,7 @@ export const empireMembers = sqliteTable("empire_members", {
   phone: text("phone").notNull(),
   email: text("email").notNull(),
   membershipType: text("membership_type", {
-    enum: ["Full member", "Social member"],
+    enum: ["Full member", "Junior member", "Social member", "RIP"],
   }).notNull(),
   createdAt: text("created_at").notNull(),
 });

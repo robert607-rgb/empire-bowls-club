@@ -17,7 +17,7 @@ export default function DirectoryEmail({ members }: { members: DirectoryContact[
     <div className="directory-email-body">
     <p>Choose a group and review your message before sending. Addresses are placed in BCC.</p>
     <label>Recipients <select value={group} onChange={event => { setGroup(event.target.value); setMessage(""); }}>
-      <option value="all">All members</option><option value="Full member">Full members</option><option value="Social member">Social members</option>
+      <option value="all">All active members</option><option value="Full member">Full members</option><option value="Junior member">Junior members</option><option value="Social member">Social members</option>
     </select></label>
     <p>{addresses.length} unique recipient{addresses.length === 1 ? "" : "s"}; {omitted} record{omitted === 1 ? "" : "s"} without a usable email address.</p>
     {addresses.length > 0 ? <>
