@@ -20,7 +20,7 @@ const formats = {
 } as const;
 
 type TeamFormat = keyof typeof formats;
-type RinkDraft = { format: TeamFormat; memberIds: number[]; venue?: RinkLocation };
+type RinkDraft = { format: TeamFormat; memberIds: number[]; venue?: RinkLocation; venueName?: string };
 type TeamSheetRow = {
   id: number;
   opponent: string;
@@ -47,7 +47,7 @@ function readRinks(value: unknown): RinkDraft[] {
     const memberIds = Array.isArray(record.memberIds)
       ? record.memberIds.map(Number)
       : [];
-    return { format, memberIds, venue: rinkLocations.find(venue => venue === record.venue) };
+    return { format, memberIds, venue: rinkLocations.find(venue => venue === record.venue), ...(typeof record.venueName==='string'?{venueName:cleanText(record.venueName,160)}:{}) };
   });
 }
 
@@ -118,6 +118,7 @@ function mapSheet(row: TeamSheetRow, names: Map<number, string>, admin = false) 
       rink: index + 1,
       format: rink.format,
       venue: rink.venue,
+      venueName: rink.venueName,
       players: rink.memberIds.flatMap((memberId, position) => memberId > 0 ? [{
         memberId,
         name: nameFor(memberId),

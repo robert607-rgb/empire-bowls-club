@@ -1,0 +1,1 @@
+ALTER TABLE empire_bookings ADD COLUMN notes TEXT NOT NULL DEFAULT '';

@@ -1,5 +1,6 @@
 "use client";
 
+import { teamScorecardLocation } from "../lib/team-scorecard-location";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal, flushSync } from "react-dom";
 import "./team-scorecards-print.css";
@@ -51,26 +52,17 @@ type Match = {
   venue?: string;
   venueName?: string;
   homeAway?: string;
+  homeVenue?: string;
+  awayVenue?: string;
 };
 type ScorecardCrest = { src: string; alt: string };
 type Rink = {
   rink: number;
   venue?: string;
   location?: string;
+  venueName?: string;
   players?: { position?: string; name: string }[];
 };
-
-function homeOrAway(value?: string) {
-  const side = value?.trim().toLowerCase();
-  if (side === "home") return "Home";
-  if (side === "away") return "Away";
-  return "";
-}
-
-function namedVenue(value?: string) {
-  const venue = value?.trim() ?? "";
-  return /^(home|away|home\s*(?:&|and|\/)\s*away)$/i.test(venue) ? "" : venue;
-}
 
 const lineupRows = [
   { label: "1", positions: ["Lead", "Player"] },
@@ -97,8 +89,8 @@ export function TeamSheetScorecardButton({ match, rinks, crest, className = "but
               <div className="team-scorecard-date"><dt>Date</dt><dd>{[date, match.start_time].filter(Boolean).join(" · ")}</dd></div>
               <div className="team-scorecard-rink"><dt>Rink</dt><dd/></div>
               <div><dt>Opponent</dt><dd>{match.opponent}</dd></div>
-              <div><dt>Venue</dt><dd>{namedVenue(rink.venue) || namedVenue(match.venueName) || namedVenue(match.venue)}</dd></div>
-              <div><dt>Home/Away</dt><dd>{homeOrAway(rink.location) || homeOrAway(rink.venue) || homeOrAway(match.homeAway) || homeOrAway(match.venue)}</dd></div>
+              <div><dt>Venue</dt><dd>{teamScorecardLocation(rink, match).venue}</dd></div>
+              <div><dt>Home/Away</dt><dd>{teamScorecardLocation(rink, match).side}</dd></div>
             </dl>
             <table className="team-scorecard-lineup" aria-label="Players">
               <thead><tr><th scope="col">Our team</th><td/><th scope="col">Opposing team</th></tr></thead>

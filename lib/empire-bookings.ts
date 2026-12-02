@@ -14,6 +14,7 @@ export type Booking = BookingSelection & {
   bookingType?: BookingColourType;
   fixtureKey?: string | null;
   canCancel?: boolean;
+  notes?: string;
 };
 
 export const bookingResponseHeaders = {
@@ -49,6 +50,13 @@ export function compareBookingSelections(a: BookingSelection, b: BookingSelectio
 
 export function isMaintenanceSlot(date: string, slot: string) {
   return slot === rinkSessions[0] && new Date(`${date}T12:00:00Z`).getUTCDay() === 5;
+}
+
+export type MaintenanceOverride = {booking_date:string;rink_number:number;time_slot:string;closed:number};
+
+export function closedForMaintenance(date:string,rink:number,slot:string,overrides:MaintenanceOverride[]) {
+  const override=overrides.find(entry=>entry.booking_date===date&&entry.rink_number===rink&&entry.time_slot===slot);
+  return override ? Boolean(override.closed) : isMaintenanceSlot(date,slot);
 }
 
 export function describeBooking(name: string, fixtureKey?: string | null): { bookingLabel: string; bookingType: BookingColourType } {

@@ -1,5 +1,7 @@
 "use client";
 
+import { RinkMaintenance } from "./rink-maintenance";
+import { BookingNotes } from "./booking-notes";
 import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { clubToday, isClubDate } from "../lib/club-date";
 import {
@@ -207,6 +209,17 @@ export default function RinkBookings({ headers, updateEvent, memberName, members
           </table>
         </div>
       </>}
+      {current?.bookings.some(booking=>booking.canCancel||admin&&booking.id!==null)&&<details><summary>Notes on saved bookings</summary>
+        {current.bookings.filter(booking=>booking.canCancel||admin&&booking.id!==null).map(booking=><article key={booking.id}>
+          <h3>{booking.bookingName} · {formatBookingSelection(booking)}</h3>
+          <BookingNotes buttonClass="outline" booking={booking.notes} description={formatBookingSelection(booking)} save={async(notes,previous)=>{
+            const response=await fetch("/api/empire/bookings",{method:"PATCH",headers:{...headers,"content-type":"application/json"},body:JSON.stringify({id:booking.id,notes,previous})});
+            const result=await response.json() as {error?:string};
+            if(!response.ok)throw new Error(result.error||"Unable to save booking notes.");
+            await refresh();
+          }}/>
+        </article>)}
+      </details>}
       {!!selected.length && <form className="booking-form" onSubmit={confirm}>
         <div className="booking-selection">
           <b>Selected for {displayDate}</b>
@@ -232,6 +245,15 @@ export default function RinkBookings({ headers, updateEvent, memberName, members
       </form>}
       {notice && <p className="status success" role="status">{notice}</p>}
       {error && <p className="status error" role="alert">{error}</p>}
+      {admin&&current&&<RinkMaintenance key={date} rinks={rinkNumbers} sessions={rinkSessions.map(time=>({value:time,label:time}))}
+        closed={(rinkNumber,timeSlot)=>occupied.get(bookingKey({rinkNumber,timeSlot}))?.bookingType==="Maintenance"}
+        occupied={(rinkNumber,timeSlot)=>Boolean(occupied.get(bookingKey({rinkNumber,timeSlot}))?.id)}
+        buttonClass="outline" update={async(rinkNumber,timeSlot,closed)=>{
+          const response=await fetch(bookingURL,{method:"PUT",headers:{...headers,"content-type":"application/json"},body:JSON.stringify({action:"maintenance",date,rinkNumber,timeSlot,closed})});
+          const result=await response.json() as {error?:string};
+          if(!response.ok)throw new Error(result.error||"Unable to change the selected slot.");
+          clearSelection();await refresh();window.dispatchEvent(new Event(updateEvent));
+        }}/>}
       {admin && current && <BookingColourSettings colours={current.colours} headers={headers} onSaved={colours => {
         setBoard(previous => previous ? { ...previous, colours } : null);
         window.dispatchEvent(new Event(updateEvent));

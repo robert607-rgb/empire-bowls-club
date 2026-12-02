@@ -167,7 +167,7 @@ test('membership lifecycle protects all playing routes and keeps directory recor
 
  const directory = await (await membersRoute.GET(request('members', 'GET', socialLogin.token))).json();
  const juniorContact = directory.members.find((member) => member.id === junior.member.id);
- assert.deepEqual(Object.keys(juniorContact).sort(), ['email', 'id', 'name', 'phone']);
+ assert.deepEqual(Object.keys(juniorContact).sort(), ['email', 'homePhone', 'id', 'mobilePhone', 'name', 'phone']);
  assert.ok(directory.members.some((member) => member.id === social.member.id));
  assert.ok(!directory.members.some((member) => member.id === departed.member.id));
  assert.equal((await membersRoute.GET(request('members?view=rip', 'GET', socialLogin.token))).status, 401);
@@ -208,7 +208,7 @@ test('membership lifecycle protects all playing routes and keeps directory recor
  assert.equal(await server.getEmpireSession(request('team-sheets', 'GET', delegated.token, null, true)), null);
  assert.equal((await membersRoute.GET(request('members?view=players', 'GET', delegated.token, null, true))).status, 200);
  const delegatedDirectory = await (await membersRoute.GET(request('members', 'GET', delegated.token, null, true))).json();
- assert.deepEqual(Object.keys(delegatedDirectory.members[0]).sort(), ['email', 'id', 'name', 'phone']);
+ assert.deepEqual(Object.keys(delegatedDirectory.members[0]).sort(), ['email', 'homePhone', 'id', 'mobilePhone', 'name', 'phone']);
 
  assert.equal((await membersRoute.PUT(request('members', 'PUT', adminToken, { id: social.member.id, name: 'Sky Example', membershipType: 'RIP' }))).status, 200);
  assert.equal(await server.getEmpireSession(request('members', 'GET', socialLogin.token)), null);

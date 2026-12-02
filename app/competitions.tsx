@@ -1,4 +1,5 @@
 "use client";
+import { CompetitionPrint } from "./practical-reports";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { SVGProps } from "react";
 const Icon = ({children, size = 20, strokeWidth = 2, ...props}: SVGProps<SVGSVGElement> & {size?: number}) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" {...props}>{children}</svg>;
@@ -107,6 +108,18 @@ export function CompetitionView({ competition, admin, self, report }: { competit
   const card = (match: CompetitionMatch) => <MatchCard key={match.id+"-"+match.version} match={match} competition={competition} names={names} admin={admin} self={self} report={report}/>;
   return <section className="competition-view" aria-label={competition.name}>
     <div className="competition-banner"><div><div className="competition-kind">{playingFormats[competition.playing_format].label} · {competition.format === "knockout" ? "Knockout championship" : "Club league"}</div><h3>{competition.name}</h3><p>{competition.entries.length} {competition.playing_format === "singles" ? "players" : "teams"} · {played}/{total} matches played{competition.complete ? " · Complete" : ""}</p></div><Trophy size={36} strokeWidth={1.5} aria-hidden="true"/></div>
+    {admin&&<CompetitionPrint buttonClass="outline" title={competition.name}
+      matches={competition.matches.map(match=>({
+        id:match.id,stage:competition.format==='knockout'?roundTitle(match.round_no,finalRound):`Round ${match.round_no}`,
+        one:match.player_one_id?names.get(match.player_one_id):undefined,
+        two:match.player_two_id?names.get(match.player_two_id):undefined,
+        scoreOne:match.score_one,scoreTwo:match.score_two,
+        playersOne:competition.entries.find(entry=>entry.memberId===match.player_one_id)?.players.map(player=>player.name),
+        playersTwo:competition.entries.find(entry=>entry.memberId===match.player_two_id)?.players.map(player=>player.name),
+      }))}
+      league={competition.format==='league'?Array.from({length:1},()=>({
+        heading:'Standings',rows:leagueStandings({...competition,entries:competition.entries}).map(row=>[row.name,row.played,row.won,row.drawn,row.lost,row.for,row.against,row.points])
+      })):undefined}/>}
     {competition.playing_format !== "singles" && <details className="competition-rosters"><summary>Teams and players</summary><div>{competition.entries.map(entry => <div key={entry.memberId}><strong>{entry.name}</strong><Roster entry={entry}/></div>)}</div></details>}
     {competition.winnerId !== null && <div className="competition-champion"><Trophy size={24} aria-hidden="true"/><div><span>Competition winner</span><strong>{names.get(competition.winnerId)}</strong></div></div>}
     {!admin && <p className="small competition-result-help">{self?.isTest ? "Sign in with your own first name and passcode to enter results for matches you play in." : "You can enter a result for your own match. Contact an administrator if a saved result needs correcting."}</p>}

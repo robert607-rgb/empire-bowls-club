@@ -2,7 +2,7 @@ export const rinkLocations = ["Home", "Away"] as const;
 export const matchLocations = ["Home", "Away", "Home & Away"] as const;
 export type RinkLocation = typeof rinkLocations[number];
 export type MatchLocation = typeof matchLocations[number];
-type Rink = { format: string; memberIds: number[]; venue?: RinkLocation };
+type Rink = { format: string; memberIds: number[]; venue?: RinkLocation; venueName?: string };
 
 type StoredRoster = {
   rinks: Rink[];

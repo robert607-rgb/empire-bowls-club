@@ -1,5 +1,6 @@
 "use client";
 
+import { MembershipPrint, PhoneLinks, compareMemberNames } from "./practical-reports";
 import { AdminNotices, MemberUpdates } from "./club-notices";
 import { SponsorStrip, usePublishedSponsors } from "./sponsor-strip";
 import { TeamSheetScorecardButton } from "./team-sheet-scorecards";
@@ -86,7 +87,7 @@ type FixtureImportRow = {
   result?: string;
 };
 type PlayerMember = { id: number; name: string };
-type MemberContact = PlayerMember & { phone: string; email: string };
+type MemberContact = PlayerMember & { phone: string; homePhone?: string; mobilePhone?: string; email: string };
 type Member = MemberContact & {
   dateOfBirth?: string;
   address?: string;
@@ -129,6 +130,7 @@ type TeamSheetPlayer = {
 type TeamSheetRink = {
   rink: number;
   venue?: RinkLocation;
+  venueName?: string;
   format: TeamFormat;
   players: TeamSheetPlayer[];
 };
@@ -154,6 +156,7 @@ type TeamSheet = {
 type TeamSheetDraftRink = {
   format: TeamFormat;
   venue?: RinkLocation;
+  venueName?: string;
   memberIds: Array<number | null>;
 };
 type NewsItem = {
@@ -2318,7 +2321,7 @@ function MemberZone({
                 <article key={member.id}>
                   <b>{member.name}</b>
                   <div>{member.email && <a href={`mailto:${encodeURIComponent(member.email)}`}>{member.email}</a>}</div>
-                  <div>{member.phone && <a href={`tel:${member.phone.replaceAll(" ", "")}`}>{member.phone}</a>}</div>
+                  <div><PhoneLinks phone={member.phone} home={member.homePhone} mobile={member.mobilePhone}/></div>
                 </article>
               ))
             ) : members.length ? (
@@ -2680,7 +2683,7 @@ function AdminMemberOverview({
   onChange: (members: Member[]) => void;
   onMessage: (message: string) => void;
 }) {
-  const [sort, setSort] = useState<"name" | "membershipType" | "createdAt">(
+  const [sort, setSort] = useState<"name" | "surname" | "membershipType" | "createdAt">(
     "name",
   );
   const [editing, setEditing] = useState<Member | null>(null);
@@ -2739,7 +2742,7 @@ function AdminMemberOverview({
       );
     if (sort === "createdAt")
       return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
-    return a.name.localeCompare(b.name);
+    return compareMemberNames(a,b,sort==="surname"?"surname":"first");
   });
   const remove = async (member: Member) => {
     if (!window.confirm(`Deactivate ${member.name}’s login? Their record and playing history will be retained.`))
@@ -2825,7 +2828,7 @@ function AdminMemberOverview({
         <b>Members overview</b>
         <span className="members-count">{viewingRip ? `${ripMembers.length} RIP records` : `${members.filter((member) => member.accountStatus === "active").length} active members`}</span>
       </summary>
-      <div className="admin-members-panel">
+      <div className="admin-members-panel"><MembershipPrint buttonClass="outline" members={members.filter(member=>member.membershipType!=="RIP").map(member=>({name:member.name,email:member.email,phone:member.phone,home:member.homePhone,mobile:member.mobilePhone,address:member.address}))}/>
         <div className="admin-members-toolbar">
           <p>
             Review the club directory, see each member’s login code, edit details or deactivate access while retaining history.
@@ -2841,7 +2844,7 @@ function AdminMemberOverview({
                 value={sort}
                 onChange={(event) => setSort(event.target.value as typeof sort)}
               >
-                <option value="name">Name</option>
+                <option value="name">First name</option><option value="surname">Surname</option>
                 <option value="membershipType">Membership type</option>
                 <option value="createdAt">Date joined</option>
               </select>
@@ -2852,18 +2855,18 @@ function AdminMemberOverview({
           <div className="empire-member-cards">
             {ordered.map(member => <article className="empire-member-card" key={member.id}>
               <div className="empire-member-heading"><div><h3>{member.name}</h3><span className="member-badge">{member.membershipType}</span></div><div className="empire-member-code"><span>Login code</span><code>{member.adminLocked ? "Main admin only" : member.loginCode || (member.loginCodeStatus === "unavailable" ? "Unavailable" : "—")}</code><small>{member.adminLocked ? "Protected admin account" : member.accountStatus === "inactive" ? "Inactive login" : "Active login"}</small></div></div>
-              <div className="empire-member-contact">{member.email && <a href={`mailto:${encodeURIComponent(member.email)}`}>{member.email}</a>}{member.phone && <a href={`tel:${member.phone.replaceAll(" ", "")}`}>{member.phone}</a>}</div>
+              <div className="empire-member-contact">{member.email && <a href={`mailto:${encodeURIComponent(member.email)}`}>{member.email}</a>}<PhoneLinks phone={member.phone} home={member.homePhone} mobile={member.mobilePhone}/></div>
               <dl className="empire-member-facts"><div><dt>{selectionYear} games</dt><dd>{gamesByMember.get(member.id) ?? 0}</dd></div><div><dt>Date of birth</dt><dd>{formatDateOfBirth(member.dateOfBirth)}</dd></div><div><dt>Date joined</dt><dd>{formatJoinedDate(member.createdAt)}</dd></div></dl>
               {member.loginCodeStatus === "unavailable" && <p className="empire-code-note">The current code cannot be displayed. The member can continue using their code or contact the main administrator for recovery.</p>}
               <div className="empire-member-actions">
-                <button disabled={member.adminLocked} type="button" onClick={()=>{setEditing({...member,address:member.address??""});setEditError("")}}>Edit details</button>
+                <button disabled={member.adminLocked} type="button" onClick={()=>{setEditing({...member,address:member.address??""});setEditError("");requestAnimationFrame(()=>{const editor=document.getElementById(`member-details-${member.id}`);editor?.scrollIntoView({block:"start"});editor?.focus({preventScroll:true});})}}>Edit details</button>
                 {!member.adminLocked && member.accountStatus === "active" && member.loginCode &&
                   <MemberHandoverActions key={member.loginCode} member={{ ...member, loginCode: member.loginCode }} />}
                 {member.membershipType !== "RIP" && (member.accountStatus === "inactive"
                   ? <button disabled={member.adminLocked} type="button" onClick={() => void reactivate(member)}>Reactivate</button>
                   : <button disabled={member.adminLocked} className="empire-deactivate" type="button" onClick={() => void remove(member)}>Deactivate</button>)}
               </div>
-              {editing?.id===member.id && <div className="empire-member-edit">                          <form onSubmit={update}>
+              {editing?.id===member.id && <div className="empire-member-edit" tabIndex={-1} id={`member-details-${member.id}`} aria-label="Edit member">                          <form onSubmit={update}>
                             <div className="member-edit-heading">
                               <b>Edit {member.name}</b>
                               <button
@@ -2932,19 +2935,9 @@ function AdminMemberOverview({
                               />
                             </label>
                             <div className="form-columns">
-                              <label>
-                                Phone number
-                                <input
-                                  name="phone"
-                                  type="tel"
-                                  value={editing.phone}
-                                  onChange={(event) =>
-                                    setEditing({ ...editing, phone: event.target.value })
-                                  }
-                                  required={editing.membershipType !== "RIP"}
-                                  maxLength={40}
-                                />
-                              </label>
+                              <label>Home phone<input name="homePhone" type="tel" maxLength={40} value={editing.homePhone||""} onChange={event=>setEditing({...editing,homePhone:event.target.value})}/></label>
+                              <label>Mobile phone<input name="mobilePhone" type="tel" maxLength={40} value={editing.mobilePhone||""} onChange={event=>setEditing({...editing,mobilePhone:event.target.value})}/></label>
+                              {editing.phone&&<label>Existing phone<input name="phone" type="tel" maxLength={40} value={editing.phone} onChange={event=>setEditing({...editing,phone:event.target.value})}/></label>}
                               <label>
                                 Email address
                                 <input
@@ -3075,6 +3068,7 @@ function AdminTeamSheetManager({
     setRinks(sheet.rinks.map(rink => ({
       format: rink.format,
       venue: rink.venue,
+      venueName: rink.venueName,
       memberIds: teamFormats[rink.format].map(position => rink.players.find(player => player.position === position)?.memberId ?? null),
     })));
     setReserveIds(sheet.reserves?.map(member => member.memberId) ?? []);
@@ -3137,6 +3131,7 @@ function AdminTeamSheetManager({
           rinks: rinks.map((rink) => ({
             format: rink.format,
             venue: venue === "Home & Away" ? rink.venue : venue,
+            venueName:rink.venueName,
             memberIds: rink.memberIds.map((memberId) => memberId ?? 0),
           })),
         }),
@@ -3317,7 +3312,8 @@ function AdminTeamSheetManager({
                     ))}
                   </select>
                 </label>
-                {venue === "Home & Away" && <label>Rink venue
+                <label>Rink venue name (optional)<input maxLength={160} value={rink.venueName||''} onChange={event=>setRinks(current=>current.map((item,index)=>index===rinkIndex?{...item,venueName:event.target.value}:item))}/></label>
+                {venue === "Home & Away" && <label>Rink location
                   <select value={rink.venue ?? ""} onChange={event => setRinks(current => current.map((item, index) => index === rinkIndex ? { ...item, venue: event.target.value as RinkLocation || undefined } : item))}>
                     <option value="">Choose venue</option>
                     {rinkLocations.map(location => <option key={location}>{location}</option>)}
@@ -3384,7 +3380,7 @@ function AdminTeamSheetManager({
               {sheet.draft && <span>Draft</span>}
               {!!sheet.rinks.length && (
                 <TeamSheetScorecardButton className="button" match={{ competition: fixture?.competition || sheet.competition, date: fixture?.date ?? sheet.matchDate,
-                    start_time: fixture?.time ?? sheet.startTime, opponent: fixture?.opponent ?? sheet.opponent, venue: sheet.venue }}
+                    start_time: fixture?.time ?? sheet.startTime, opponent: fixture?.opponent ?? sheet.opponent, venue: fixture?.venue ?? sheet.venue, homeAway: sheet.venue }}
                   rinks={sheet.rinks} crest={{ src: "/optimized/empire-crest.webp", alt: "Empire Bowls Club crest" }}/>
               )}
               <button type="button" onClick={() => edit(sheet)}>{sheet.draft ? "Edit or publish draft" : "Edit line-up"}</button>
@@ -5263,9 +5259,10 @@ function AdminZone({
                 <input name="dateOfBirth" type="date" required={newMembershipType !== "RIP"} max={today()} />
               </label>
               <label>
-                Phone number
-                <input name="phone" type="tel" required={newMembershipType !== "RIP"} maxLength={40} />
+                Home phone
+                <input name="homePhone" type="tel" maxLength={40} />
               </label>
+              <label>Mobile phone<input name="mobilePhone" type="tel" maxLength={40}/></label>
               <label>
                 Email address (optional)
                 <input name="email" type="email" maxLength={160} />

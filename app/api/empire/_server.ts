@@ -611,6 +611,13 @@ export async function getEmpireDatabase() {
         id INTEGER PRIMARY KEY,
         seeded_at TEXT NOT NULL
       )`),
+      runtime.DB.prepare(`CREATE TABLE IF NOT EXISTS empire_maintenance_slots (
+  booking_date TEXT NOT NULL,
+  rink_number INTEGER NOT NULL,
+  time_slot TEXT NOT NULL,
+  closed INTEGER NOT NULL CHECK(closed IN (0,1)),
+  PRIMARY KEY(booking_date,rink_number,time_slot)
+)`),
       runtime.DB.prepare(`CREATE TABLE IF NOT EXISTS empire_bookings (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         booking_date TEXT NOT NULL,
@@ -729,6 +736,7 @@ export async function getEmpireDatabase() {
     ])
       .then(async () => {
         await ensureEmpireSchemaCompatibility(runtime.DB);
+        await ensureBookingNotesColumn(runtime.DB);
         await ensureSessionCredentialHashColumn(runtime.DB);
         const configuredSecret = await configuredMemberCodeSecret();
         if (configuredSecret) {
@@ -779,6 +787,17 @@ async function ensureSessionCredentialHashColumn(db: D1Database) {
   }
 }
 
+async function ensureBookingNotesColumn(db: D1Database) {
+  const bookingColumns=await db.prepare("PRAGMA table_info(empire_bookings)").all<{name:string}>();
+  if (!(bookingColumns.results??[]).some(column=>column.name==="notes")) {
+    try { await db.prepare("ALTER TABLE empire_bookings ADD COLUMN notes TEXT NOT NULL DEFAULT ''").run(); }
+    catch (error) {
+      const checked=await db.prepare("PRAGMA table_info(empire_bookings)").all<{name:string}>();
+      if (!(checked.results??[]).some(column=>column.name==="notes")) throw error;
+    }
+  }
+}
+
 async function ensureEmpireSchemaCompatibility(db: D1Database) {
   const columns = await db
     .prepare("PRAGMA table_info(empire_members)")
@@ -787,6 +806,14 @@ async function ensureEmpireSchemaCompatibility(db: D1Database) {
   if (!(columns.results ?? []).some((column) => column.name === "gender")) {
     try { await db.prepare("ALTER TABLE empire_members ADD COLUMN gender TEXT").run(); }
     catch (error) { const updated=await db.prepare("PRAGMA table_info(empire_members)").all<{name:string}>(); if (!(updated.results??[]).some(column=>column.name==='gender')) throw error; }
+  }
+  for (const field of ["home_phone", "mobile_phone"]) {
+    if ((columns.results??[]).some(column=>column.name===field)) continue;
+    try { await db.prepare(`ALTER TABLE empire_members ADD COLUMN ${field} TEXT NOT NULL DEFAULT ''`).run(); }
+    catch (error) {
+      const refreshed=await db.prepare("PRAGMA table_info(empire_members)").all<{name:string}>();
+      if (!(refreshed.results??[]).some(column=>column.name===field)) throw error;
+    }
   }
   if (hasDateOfBirth) return;
 

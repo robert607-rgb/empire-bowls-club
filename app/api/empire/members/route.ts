@@ -23,6 +23,8 @@ type MemberRow = {
   date_of_birth: string | null;
   address: string;
   phone: string;
+  home_phone: string;
+  mobile_phone: string;
   email: string;
   membership_type: string;
   gender: string | null;
@@ -30,7 +32,7 @@ type MemberRow = {
   active: number;
 };
 
-const adminFields = `m.id, m.name, m.date_of_birth, m.address, m.phone, m.email, m.membership_type, m.gender, m.created_at,
+const adminFields = `m.id, m.name, m.date_of_birth, m.address, m.phone, m.home_phone, m.mobile_phone, m.email, m.membership_type, m.gender, m.created_at,
   CASE WHEN ${activeMemberSql("m")} THEN 1 ELSE 0 END AS active`;
 
 function mapMember(member: MemberRow) {
@@ -41,6 +43,8 @@ function mapMember(member: MemberRow) {
     dateOfBirth: member.date_of_birth ?? "",
     gender: member.gender ?? "",
     phone: member.phone,
+    homePhone: member.home_phone,
+    mobilePhone: member.mobile_phone,
     email: member.email,
     membershipType: normalizeMembershipType(member.membership_type) ?? member.membership_type,
     accountStatus: member.active ? "active" : "inactive",
@@ -54,6 +58,8 @@ function readMember(input: Record<string, unknown>) {
     dateOfBirth: cleanText(input.dateOfBirth, 10),
     address: cleanText(input.address, 500),
     phone: cleanText(input.phone, 40),
+    homePhone: cleanText(input.homePhone,40),
+    mobilePhone: cleanText(input.mobilePhone,40),
     email: cleanText(input.email, 160),
     membershipType: normalizeMembershipType(input.membershipType) ?? "",
     gender: input.gender === "Male" || input.gender === "Female" ? input.gender : "",
@@ -72,7 +78,7 @@ function isValidDateOfBirth(value: string) {
 
 function validateMember(member: ReturnType<typeof readMember>, creating = false) {
   if (!member.name || !member.membershipType) return "Enter a name and choose a membership type.";
-  if (member.membershipType !== "RIP" && (!member.address || !member.phone)) return "Enter a home address and phone number.";
+  if (member.membershipType !== "RIP" && !member.address) return "Enter a home address.";
   if (member.email && !/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(member.email)) return "Please enter a valid email address.";
   if ((creating && member.membershipType !== "RIP" && !member.dateOfBirth) || (member.dateOfBirth && !isValidDateOfBirth(member.dateOfBirth))) {
     return "Please enter a valid date of birth.";
@@ -114,7 +120,7 @@ async function listMembers(request: Request) {
   }
   if (view === "rip" && session.access !== "admin") return unauthorized();
   if (session.access !== "admin") {
-    const contacts = await db.prepare(`SELECT m.id, m.name, m.email, m.phone FROM empire_members m
+    const contacts = await db.prepare(`SELECT m.id, m.name, m.email, m.phone, m.home_phone homePhone, m.mobile_phone mobilePhone FROM empire_members m
       WHERE ${activeMemberSql("m")} ORDER BY m.name COLLATE NOCASE`).all();
     return Response.json({ members: contacts.results ?? [] }, { headers });
   }
@@ -157,6 +163,8 @@ export async function POST(request: Request) {
       date_of_birth: member.dateOfBirth,
       address: member.address,
       phone: member.phone,
+      home_phone: member.homePhone,
+      mobile_phone: member.mobilePhone,
       email: member.email,
       membership_type: member.membershipType,
       gender: member.gender || null,
@@ -197,9 +205,9 @@ export async function PUT(request: Request) {
     const validationError = validateMember(member);
     if (validationError) return Response.json({ error: validationError }, { status: 400, headers });
     const dateOfBirth = member.dateOfBirth || current.date_of_birth || null;
-    const update = db.prepare(`UPDATE empire_members SET name = ?, date_of_birth = ?, address = ?, phone = ?,
+    const update = db.prepare(`UPDATE empire_members SET name = ?, date_of_birth = ?, address = ?, phone = ?, home_phone = ?, mobile_phone = ?,
       email = ?, membership_type = ?, gender = ? WHERE id = ?`)
-      .bind(member.name, dateOfBirth, member.address, member.phone, member.email, member.membershipType, member.gender || null, current.id);
+      .bind(member.name, dateOfBirth, member.address, member.phone, member.homePhone, member.mobilePhone, member.email, member.membershipType, member.gender || null, current.id);
     if (member.membershipType === "RIP" || normalizeMembershipType(current.membership_type) === "RIP") {
       await db.batch([update, ...await memberDeactivationStatements(db, current.id)]);
     } else {

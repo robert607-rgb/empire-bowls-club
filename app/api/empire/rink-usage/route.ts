@@ -1,5 +1,5 @@
 import { clubToday, isClubDate } from "../../../../lib/club-date";
-import { bookingResponseHeaders, describeBooking, isMaintenanceSlot, rinkNumbers, rinkSessions } from "../../../../lib/empire-bookings";
+import { bookingResponseHeaders, describeBooking, closedForMaintenance, rinkNumbers, rinkSessions, type MaintenanceOverride } from "../../../../lib/empire-bookings";
 import { rinkUsage, rinkUsageForPeriod, usagePeriods, usageRange } from "../../../../lib/rink-usage";
 import { apiError, getEmpireDatabase, getEmpireSession, unauthorized } from "../_server";
 
@@ -49,8 +49,9 @@ export async function GET(request: Request) {
       FROM empire_bookings WHERE booking_date BETWEEN ? AND ? ORDER BY booking_date, time_slot, rink_number`)
       .bind(range.start, range.end).all<UsageBooking>();
 
+    const overrides=await db.prepare('SELECT * FROM empire_maintenance_slots WHERE booking_date BETWEEN ? AND ?').bind(range.start,range.end).all<MaintenanceOverride>();
     const details = (found.results ?? []).flatMap(row => {
-      if (isMaintenanceSlot(row.booking_date, row.time_slot)) return [];
+      if (closedForMaintenance(row.booking_date,row.rink_number,row.time_slot,overrides.results)) return [];
       const [startTime, endTime] = row.time_slot.split("–");
       if (!/^\d\d:\d\d$/.test(startTime) || !/^\d\d:\d\d$/.test(endTime ?? "") || minutes(endTime) <= minutes(startTime)) return [];
       return [{
@@ -69,16 +70,12 @@ export async function GET(request: Request) {
       duration_minutes: minutes(row.endTime) - minutes(row.startTime),
     }));
     const closures = [];
-    const [maintenanceStart, maintenanceEnd] = rinkSessions[0].split("–");
     for (const date = new Date(range.start + "T00:00:00Z"); dateString(date) <= range.end; date.setUTCDate(date.getUTCDate() + 1)) {
-      const booking_date = dateString(date);
-      if (isMaintenanceSlot(booking_date, rinkSessions[0])) {
-        closures.push(...rinkNumbers.map(rink => ({
-          booking_date,
-          rink,
-          booking_time: maintenanceStart,
-          duration_minutes: minutes(maintenanceEnd) - minutes(maintenanceStart),
-        })));
+      const booking_date=dateString(date);
+      for(const rink of rinkNumbers)for(const slot of rinkSessions){
+        if(!closedForMaintenance(booking_date,rink,slot,overrides.results))continue;
+        const [start,end]=slot.split("–");
+        closures.push({booking_date,rink,booking_time:start,duration_minutes:minutes(end)-minutes(start)});
       }
     }
     const result = period

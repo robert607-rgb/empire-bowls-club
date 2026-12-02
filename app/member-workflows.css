@@ -62,3 +62,8 @@
 .fixture-list .fixture-result, .fixture-list .fixture-result b { color: #e4ffef !important; }
 .fixture-list .fixture-result b { display: inline; }
 .past-fixture-list { margin-top: 32px; }
+
+.availability-calendar .availability-modes { display: flex; flex-wrap: wrap; gap: .5rem; margin-block: .75rem; }
+.availability-calendar .availability-range .form-row { display: flex; flex-wrap: wrap; gap: .5rem; }
+.availability-calendar .availability-range .field { display: grid; gap: .25rem; min-width: 0; }
+.availability-calendar .calendar-days button[data-range="true"] { outline: 2px solid currentColor; outline-offset: -4px; }

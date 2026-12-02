@@ -8,7 +8,7 @@ class TestDatabase {
   CREATE TABLE empire_inactive_members (member_id INTEGER PRIMARY KEY);
   CREATE TABLE empire_member_credentials (member_id INTEGER PRIMARY KEY);
   INSERT INTO empire_member_credentials VALUES (1),(2),(3);
-  CREATE TABLE empire_fixtures (id INTEGER PRIMARY KEY,opponent TEXT, fixture_date TEXT, start_time TEXT); CREATE TABLE empire_bookings (id INTEGER PRIMARY KEY AUTOINCREMENT,booking_date TEXT NOT NULL,rink_number INTEGER NOT NULL,time_slot TEXT NOT NULL,booking_name TEXT NOT NULL,created_at TEXT NOT NULL,fixture_key TEXT,UNIQUE(booking_date,rink_number,time_slot)); CREATE TABLE empire_player_requests (id INTEGER PRIMARY KEY,match_name TEXT,match_date TEXT,players_required INTEGER,names_json TEXT,created_at TEXT); INSERT INTO empire_player_requests VALUES (1,'Match','2099-10-29',3,'["Earlier Name"]','2026-01-01');`); }
+  CREATE TABLE empire_fixtures (id INTEGER PRIMARY KEY,opponent TEXT, fixture_date TEXT, start_time TEXT); CREATE TABLE empire_bookings (id INTEGER PRIMARY KEY AUTOINCREMENT,booking_date TEXT NOT NULL,rink_number INTEGER NOT NULL,time_slot TEXT NOT NULL,booking_name TEXT NOT NULL,created_at TEXT NOT NULL,fixture_key TEXT,notes TEXT NOT NULL DEFAULT '',UNIQUE(booking_date,rink_number,time_slot)); CREATE TABLE empire_maintenance_slots (booking_date TEXT NOT NULL,rink_number INTEGER NOT NULL,time_slot TEXT NOT NULL,closed INTEGER NOT NULL,PRIMARY KEY(booking_date,rink_number,time_slot)); CREATE TABLE empire_player_requests (id INTEGER PRIMARY KEY,match_name TEXT,match_date TEXT,players_required INTEGER,names_json TEXT,created_at TEXT); INSERT INTO empire_player_requests VALUES (1,'Match','2099-10-29',3,'["Earlier Name"]','2026-01-01');`); }
   prepare(sql) {
     const db = this.sql;
     let args = [];
@@ -49,6 +49,25 @@ const bookings=await load('app/api/empire/bookings/route.ts');
 const signups=await load('app/api/empire/player-requests/route.ts');
 const usage=await load('app/api/empire/rink-usage/route.ts');
 function req(role,method='GET',body,params=''){return new Request('https://club.test/api'+params,{method,headers:{'x-test-role':role,'origin':'https://club.test','content-type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})})}
+
+test('a reopening affects one Friday rink and booking notes belong to the authorised account',async()=>{
+ const date='2099-11-06',timeSlot='10:00–12:00',rinkNumber=1;
+ assert.equal(new Date(date+'T12:00:00Z').getUTCDay(),5);
+ const read=async role=>(await (await bookings.GET(req(role,'GET',undefined,'?date='+date))).json()).bookings;
+ assert.equal((await read('alice')).filter(row=>row.bookingType==='Maintenance').length,6);
+ const change={action:'maintenance',date,timeSlot,rinkNumber,closed:false};
+ assert.equal((await bookings.PUT(req('alice','PUT',change))).status,403);
+ assert.equal((await bookings.PUT(req('admin','PUT',change))).status,200);
+ assert.equal((await read('alice')).filter(row=>row.bookingType==='Maintenance').length,5);
+ assert.equal((await bookings.POST(req('alice','POST',{bookingDate:date,rinkNumber,timeSlot,bookingType:'Roll Up'}))).status,201);
+ assert.equal((await bookings.PUT(req('admin','PUT',{...change,closed:true}))).status,409);
+ const id=(await read('alice')).find(row=>row.rinkNumber===rinkNumber&&row.timeSlot===timeSlot).id;
+ assert.equal((await bookings.PATCH(req('alice','PATCH',{id,notes:'Saved by owner',previous:''}))).status,200);
+ assert.equal((await bookings.PATCH(req('bob','PATCH',{id,notes:'Unauthorised',previous:'Saved by owner'}))).status,409);
+ assert.equal((await read('bob')).find(row=>row.id===id).notes,undefined);
+ assert.equal((await bookings.PATCH(req('admin','PATCH',{id,notes:'',previous:'Saved by owner'}))).status,200);
+ assert.equal((await read('alice')).find(row=>row.id===id).notes,'');
+});
 
 test('booking ownership is server-derived; only owner or admin can remove it',async()=>{
  let response=await bookings.POST(req('alice','POST',{bookingDate:'2026-10-29',rinkNumber:1,timeSlot:'10:00–12:00',bookingType:'Roll Up',bookingName:'Bob'}));assert.equal(response.status,201);
