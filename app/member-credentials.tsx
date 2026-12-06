@@ -75,7 +75,7 @@ export function MemberRecovery({ onRecovered }: { onRecovered: () => void }) {
     if (event.currentTarget.open) void loadMembers();
     else setRecovered(null);
   }}>
-    <summary>Member credential recovery</summary>
+    <summary className="admin-disclosure">Member credential recovery</summary>
     <p>Use this process when a member reports a lost code or the current code cannot be displayed. Recovery ends that member’s existing sessions and records the date and reason.</p>
     {members?.length ? <form onSubmit={recover}>
       <label>Member<select name="memberId" required defaultValue=""><option value="">Choose a member</option>{members.map((member) => <option key={member.id} value={member.id}>{member.name}</option>)}</select></label>

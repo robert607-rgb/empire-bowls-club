@@ -52,7 +52,6 @@ type AdminTab =
   | "sponsors"
   | "documents"
   | "notices"
-  | "security"
   | "admin-access"
   | "champions";
 export type Page =
@@ -3857,43 +3856,55 @@ function AdminGalleryPanel({
       <section className="admin-card gallery-admin-albums">
         <p className="eyebrow">Published albums</p>
         <h2>Gallery management</h2>
-        {albums.length ? <div className="admin-files-list">{albums.map((album, albumIndex) => (
+        {albums.length ? <div className="gallery-admin-list">{albums.map((album, albumIndex) => (
           <article className="gallery-admin-album" key={album.id}>
-            <div className="gallery-admin-album-heading">
-              <div><b>{album.title}</b><span>{album.photos.length} {album.photos.length === 1 ? "photo" : "photos"}</span>{album.description && <small>{album.description}</small>}</div>
-              <div className="album-order-controls" aria-label={`Order for ${album.title}`}>
-                <button type="button" disabled={saving || albumIndex === 0} onClick={() => void moveAlbum(albumIndex, -1)}>Move album earlier</button>
-                <button type="button" disabled={saving || albumIndex === albums.length - 1} onClick={() => void moveAlbum(albumIndex, 1)}>Move album later</button>
+            <header className="gallery-admin-album-heading">
+              <h3>{album.title}</h3>
+              <p className="gallery-admin-photo-count">{album.photos.length} {album.photos.length === 1 ? "photo" : "photos"}</p>
+              {album.description && <p>{album.description}</p>}
+            </header>
+            <div className="gallery-admin-album-actions">
+              <div className="gallery-admin-order" role="group" aria-label={`Order for ${album.title}`}>
+                <button className="edit-member" type="button" disabled={saving || albumIndex === 0} onClick={() => void moveAlbum(albumIndex, -1)}>Move album earlier</button>
+                <button className="edit-member" type="button" disabled={saving || albumIndex === albums.length - 1} onClick={() => void moveAlbum(albumIndex, 1)}>Move album later</button>
               </div>
-              <details className="album-details-editor">
-                <summary>Edit album</summary>
-                <form onSubmit={(event) => {
-                  event.preventDefault();
-                  const data = Object.fromEntries(new FormData(event.currentTarget));
-                  void updateAlbum(album, { action: "edit", ...data });
-                }}>
-                  <label>Album title<input name="title" defaultValue={album.title} required maxLength={160} /></label>
-                  <label>Description<textarea name="description" defaultValue={album.description} maxLength={500} /></label>
-                  <label>Event date<input name="eventDate" type="date" defaultValue={album.eventDate} /></label>
-                  <button type="submit" disabled={saving}>Save album details</button>
-                </form>
-              </details>
-              <label>Add photos<input type="file" multiple accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" disabled={saving} onChange={event=>void addPhotos(album,event)}/></label><button className="remove-member" type="button" disabled={removingId !== null} onClick={() => void remove(album)}>{removingId === `album-${album.id}` ? "Deleting…" : "Delete album"}</button>
+              <button className="remove-member" type="button" disabled={removingId !== null} onClick={() => void remove(album)}>{removingId === `album-${album.id}` ? "Deleting…" : "Delete album"}</button>
             </div>
-            <div className="gallery-admin-photo-grid" aria-label={`${album.title} photos`}>
+            <details className="gallery-admin-editor">
+              <summary className="admin-disclosure">Edit album</summary>
+              <form onSubmit={(event) => {
+                event.preventDefault();
+                const data = Object.fromEntries(new FormData(event.currentTarget));
+                void updateAlbum(album, { action: "edit", ...data });
+              }}>
+                <label>Album title<input name="title" defaultValue={album.title} required maxLength={160} /></label>
+                <label>Description<textarea name="description" defaultValue={album.description} maxLength={500} /></label>
+                <label>Event date<input name="eventDate" type="date" defaultValue={album.eventDate} /></label>
+                <button className="edit-member" type="submit" disabled={saving}>Save album details</button>
+              </form>
+            </details>
+            <label className="gallery-admin-add-photos">
+              Add photos
+              <input type="file" multiple accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" disabled={saving} onChange={(event) => void addPhotos(album, event)} />
+            </label>
+            {album.photos.length > 0 && <div className="gallery-admin-photo-grid" role="group" aria-label={`${album.title} photos`}>
               {album.photos.map((photo, index) => (
                 <figure className="gallery-admin-photo" key={photo.id}>
                   <img src={photo.imageUrl} alt={photo.fileName} />
                   <figcaption>
                     <span title={photo.fileName}>{photo.fileName}</span>
-                    <button type="button" disabled={saving || index === 0} onClick={() => { const ids=album.photos.map(item=>item.id); [ids[index-1],ids[index]]=[ids[index],ids[index-1]]; void updateAlbum(album,{action:"order",photoIds:ids}); }}>Move earlier</button>
-                    <button type="button" disabled={saving || index === album.photos.length-1} onClick={() => { const ids=album.photos.map(item=>item.id); [ids[index],ids[index+1]]=[ids[index+1],ids[index]]; void updateAlbum(album,{action:"order",photoIds:ids}); }}>Move later</button>
-                    <button type="button" disabled={saving || album.photos[0]?.id === photo.id} onClick={()=>void updateAlbum(album,{action:"cover",photoId:photo.id})}>{album.photos[0]?.id === photo.id ? "Main photo" : "Use as main photo"}</button>
+                    <div className="gallery-admin-order">
+                      <button className="edit-member" type="button" disabled={saving || index === 0} onClick={() => { const ids=album.photos.map(item=>item.id); [ids[index-1],ids[index]]=[ids[index],ids[index-1]]; void updateAlbum(album,{action:"order",photoIds:ids}); }}>Move earlier</button>
+                      <button className="edit-member" type="button" disabled={saving || index === album.photos.length-1} onClick={() => { const ids=album.photos.map(item=>item.id); [ids[index],ids[index+1]]=[ids[index+1],ids[index]]; void updateAlbum(album,{action:"order",photoIds:ids}); }}>Move later</button>
+                    </div>
+                    {index === 0 ? <span className="gallery-admin-cover">Main photo</span> : (
+                      <button className="edit-member" type="button" disabled={saving} onClick={() => void updateAlbum(album, { action: "cover", photoId: photo.id })}>Use as main photo</button>
+                    )}
                     <button className="remove-member" type="button" disabled={removingId !== null} onClick={() => void removePhoto(album, photo)}>{removingId === `photo-${photo.id}` ? "Deleting…" : "Delete photo"}</button>
                   </figcaption>
                 </figure>
               ))}
-            </div>
+            </div>}
           </article>
         ))}</div> : <p className="empty">No photo albums have been published yet.</p>}
       </section>
@@ -4172,7 +4183,6 @@ function SecuritySettings({
   };
   return (
     <form className="admin-card security-card" onSubmit={updatePassword}>
-      <p className="eyebrow">Security</p>
       <h2>Update the admin password</h2>
       <p>Members now use their own four-digit codes. Use a unique admin password of at least 12 characters; changing it signs the admin area out on other devices.</p>
       <label>
@@ -4998,12 +5008,11 @@ function AdminZone({
         storedTab === "gallery" ||
         storedTab === "sponsors" ||
         storedTab === "documents" ||
-        storedTab === "notices" ||
-        storedTab === "security"
+        storedTab === "notices"
       ) {
         setActiveTab(storedTab);
-        window.sessionStorage.removeItem(EMPIRE_ADMIN_ACTIVE_TAB_KEY);
       }
+      window.sessionStorage.removeItem(EMPIRE_ADMIN_ACTIVE_TAB_KEY);
       if (storedMessage && !/login code|passcode/i.test(storedMessage)) {
         setMessage(storedMessage);
       }
@@ -5067,7 +5076,7 @@ function AdminZone({
     .filter(([id]) => !sections || sections.includes(id))
     .map(([id, label]) => ({ id, label, count: sectionCounts[id] }));
   if (!sections) {
-    adminTabs.push({ id: "security", label: "Security" }, { id: "admin-access", label: "Admin Access" });
+    adminTabs.push({ id: "admin-access", label: "Admin Access" });
   }
   useEffect(() => {
     if (sections && !sections.includes(activeTab as AdminSection)) {
@@ -5210,7 +5219,6 @@ function AdminZone({
           ))}
         </section>
       )}
-      {activeTab === "admin-access" && !sections && <AdminAccessTool />}
       {activeTab === "champions" && (!sections || sections.includes("champions")) && <ClubChampions admin />}
       <div className="admin-tabs">
         <div className="admin-tab-list" role="tablist" aria-label="Admin sections">
@@ -5508,14 +5516,14 @@ function AdminZone({
         </section>
         )}
 
-        {activeTab === "security" && (
+        {activeTab === "admin-access" && !sections && (
         <section
           className="admin-tab-panel"
-          id="admin-panel-security"
+          id="admin-panel-admin-access"
           role="tabpanel"
-          aria-labelledby="admin-tab-security"
-          hidden={activeTab !== "security"}
+          aria-labelledby="admin-tab-admin-access"
         >
+          <AdminAccessTool />
           <SecuritySettings
             onAccessRevoked={onLeave}
             onMessage={(nextMessage) => {
@@ -5523,7 +5531,7 @@ function AdminZone({
               setMessage(nextMessage);
             }}
           />
-          {!sections && <MemberRecovery onRecovered={notifyEmpireDataUpdated} />}
+          <MemberRecovery onRecovered={notifyEmpireDataUpdated} />
         </section>
         )}
       </div>

@@ -106,6 +106,32 @@
   display: grid;
 }
 
+.admin-zone .admin-disclosure {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  min-height: 42px;
+  padding: 8px 12px;
+  color: var(--navy);
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.admin-zone .admin-disclosure::after {
+  content: "";
+  flex: 0 0 8px;
+  width: 8px;
+  height: 8px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(45deg);
+}
+
+.admin-zone details[open] > .admin-disclosure::after {
+  transform: rotate(225deg);
+}
+
 @media (max-width: 680px) {
   .admin-tabs {
     margin-top: 22px;
