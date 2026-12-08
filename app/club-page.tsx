@@ -1,4 +1,5 @@
 "use client";
+import { PortalWorkspace } from "../components/portal-workspace";
 
 import { MembershipPrint, PhoneLinks, compareMemberNames } from "./practical-reports";
 import { AdminNotices, MemberUpdates } from "./club-notices";
@@ -2252,18 +2253,8 @@ function MemberZone({
         </button>
       </div>
       {playing&&!!alerts.length&&<section className="member-selection-alerts" aria-label="Your match selections">{alerts.filter(alert=>alert.date>=clubToday()).map(alert=><div key={alert.id}><b>{alert.role==='reserve'?'You are a reserve':'You have been selected'} for Empire v {alert.opponent}</b><span>{displayDate(alert.date)} · {alert.competition}{alert.startTime ? ` · ${alert.startTime}` : ''}{alert.venue ? ` · ${alert.venue}` : ''}</span><button type="button" className="outline" onClick={()=>setMemberTab('team')}>View team sheets</button></div>)}</section>}
-      <div
-        className="member-area-tabs"
-        role="tablist"
-        aria-label="Members area sections"
-      >
-        {availableTabs.map((tab) => (
-          <button key={tab.id} className={memberTab === tab.id ? "active" : ""} type="button" role="tab"
-            aria-selected={memberTab === tab.id} aria-controls={`member-${tab.panel}`} onClick={() => setMemberTab(tab.id)}>
-            {tab.label}
-          </button>
-        ))}
-      </div>
+      <PortalWorkspace role="member" tools={availableTabs.map(({ id, label }) => [id, label])}
+        active={memberTab} choose={setMemberTab}>
       {memberTab === "bookings" && <RinkBookings headers={headers} memberName={identity?.name} updateEvent={EMPIRE_DATA_UPDATED_EVENT} />}
       {error && <Status type="error" message={error} />}
       {memberTab === "bookings" ? null : memberTab === "competitions" ? (
@@ -2282,7 +2273,7 @@ function MemberZone({
           <PlayerRequestBoard password={password} />
         </section>
       ) : memberTab === "unavailability" ? (
-        <section className="member-content" id="member-unavailability" role="tabpanel">
+        <section className="member-content" id="member-unavailability">
           <MemberAvailability />
         </section>
       ) : memberTab === "documents" ? (
@@ -2296,10 +2287,10 @@ function MemberZone({
         </section>
       ) : (
         memberTab === "updates" ? (
-          <section className="member-updates" id="member-updates" role="tabpanel">
+          <section className="member-updates" id="member-updates">
             <MemberUpdates />
           </section>
-        ) : <section className="directory" id="member-directory" role="tabpanel">
+        ) : <section className="directory" id="member-directory">
           <div className="directory-head">
             <p className="eyebrow">Member directory</p>
             <h2>Club contact details</h2>
@@ -2334,6 +2325,7 @@ function MemberZone({
           </div>
         </section>
       )}
+      </PortalWorkspace>
     </main>
   );
 }
@@ -5223,32 +5215,16 @@ function AdminZone({
           ))}
         </section>
       )}
-      {activeTab === "champions" && (!sections || sections.includes("champions")) && <ClubChampions admin />}
       <div className="admin-tabs">
-        <div className="admin-tab-list" role="tablist" aria-label="Admin sections">
-          {adminTabs.map((tab) => (
-            <button
-              key={tab.id}
-              id={`admin-tab-${tab.id}`}
-              className={`admin-tab${activeTab === tab.id ? " active" : ""}`}
-              type="button"
-              role="tab"
-              aria-selected={activeTab === tab.id}
-              aria-controls={`admin-panel-${tab.id}`}
-              onClick={() => setActiveTab(tab.id)}
-            >
-              <span>{tab.label}</span>
-              {typeof tab.count === "number" && <b>{tab.count}</b>}
-            </button>
-          ))}
-        </div>
+        <PortalWorkspace role="admin" tools={adminTabs.map(({ id, label, count }) => [id, label, count])}
+          active={activeTab} choose={setActiveTab}>
+        {activeTab === "champions" && (!sections || sections.includes("champions")) && <ClubChampions admin />}
+
 
         {activeTab === "members" && (
         <section
           className="admin-tab-panel"
           id="admin-panel-members"
-          role="tabpanel"
-          aria-labelledby="admin-tab-members"
           hidden={activeTab !== "members"}
         >
           <div className="empire-members-email"><DirectoryEmail members={members.filter((member) => member.accountStatus === "active")} /></div>
@@ -5324,8 +5300,6 @@ function AdminZone({
         <section
           className="admin-tab-panel"
           id="admin-panel-competitions"
-          role="tabpanel"
-          aria-labelledby="admin-tab-competitions"
           hidden={activeTab !== "competitions"}
         >
           {activeTab === "competitions" && <CompetitionTool members={playerMembers} admin />}
@@ -5333,7 +5307,7 @@ function AdminZone({
         )}
 
         {activeTab === "bookings" && (
-        <section className="admin-tab-panel" id="admin-panel-bookings" role="tabpanel" aria-labelledby="admin-tab-bookings" hidden={activeTab !== "bookings"}>
+        <section className="admin-tab-panel" id="admin-panel-bookings" hidden={activeTab !== "bookings"}>
           {activeTab === "bookings" && <><AdminBookings password={password} members={playerMembers} /><RinkUsage /></>}
         </section>
         )}
@@ -5342,8 +5316,6 @@ function AdminZone({
         <section
           className="admin-tab-panel"
           id="admin-panel-team-sheets"
-          role="tabpanel"
-          aria-labelledby="admin-tab-team-sheets"
           hidden={activeTab !== "team-sheets"}
         >
           <AdminTeamSheetManager
@@ -5363,8 +5335,6 @@ function AdminZone({
         <section
           className="admin-tab-panel"
           id="admin-panel-committee"
-          role="tabpanel"
-          aria-labelledby="admin-tab-committee"
           hidden={activeTab !== "committee"}
         >
           <AdminCommitteePanel members={committeeMembers} password={password} />
@@ -5375,8 +5345,6 @@ function AdminZone({
         <section
           className="admin-tab-panel"
           id="admin-panel-fixtures"
-          role="tabpanel"
-          aria-labelledby="admin-tab-fixtures"
           hidden={activeTab !== "fixtures"}
         >
           <FixtureImportPanel
@@ -5393,8 +5361,6 @@ function AdminZone({
         <section
           className="admin-tab-panel"
           id="admin-panel-player-signups"
-          role="tabpanel"
-          aria-labelledby="admin-tab-player-signups"
           hidden={activeTab !== "player-signups"}
         >
           <AdminPlayerRequestOverview
@@ -5412,8 +5378,6 @@ function AdminZone({
         <section
           className="admin-tab-panel"
           id="admin-panel-news"
-          role="tabpanel"
-          aria-labelledby="admin-tab-news"
           hidden={activeTab !== "news"}
         >
           <NewsAdminPanel
@@ -5430,8 +5394,6 @@ function AdminZone({
         <section
           className="admin-tab-panel"
           id="admin-panel-gallery"
-          role="tabpanel"
-          aria-labelledby="admin-tab-gallery"
           hidden={activeTab !== "gallery"}
         >
           <AdminGalleryPanel
@@ -5450,8 +5412,6 @@ function AdminZone({
         <section
           className="admin-tab-panel"
           id="admin-panel-sponsors"
-          role="tabpanel"
-          aria-labelledby="admin-tab-sponsors"
           hidden={activeTab !== "sponsors"}
         >
           <SponsorAdminPanel
@@ -5465,7 +5425,7 @@ function AdminZone({
         )}
 
         {activeTab === "notices" && (
-          <section className="admin-tab-panel" id="admin-panel-notices" role="tabpanel" aria-labelledby="admin-tab-notices">
+          <section className="admin-tab-panel" id="admin-panel-notices">
             <AdminNotices />
           </section>
         )}
@@ -5474,8 +5434,6 @@ function AdminZone({
         <section
           className="admin-tab-panel"
           id="admin-panel-documents"
-          role="tabpanel"
-          aria-labelledby="admin-tab-documents"
           hidden={activeTab !== "documents"}
         >
           <AdminDocumentOverview
@@ -5524,8 +5482,6 @@ function AdminZone({
         <section
           className="admin-tab-panel"
           id="admin-panel-admin-access"
-          role="tabpanel"
-          aria-labelledby="admin-tab-admin-access"
         >
           <AdminAccessTool />
           <SecuritySettings
@@ -5538,6 +5494,7 @@ function AdminZone({
           <MemberRecovery onRecovered={notifyEmpireDataUpdated} />
         </section>
         )}
+        </PortalWorkspace>
       </div>
       {message && <Status message={message} />}
       {error && <Status type="error" message={error} />}
