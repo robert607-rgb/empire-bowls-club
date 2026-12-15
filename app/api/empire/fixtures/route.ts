@@ -96,11 +96,13 @@ function readFixture(value: unknown, previous?: FixtureRow): FixtureDetails | nu
   const competition = input.competition === undefined ? previous?.competition ?? "" : cleanText(input.competition, 160);
   const venueInput = input.venue === undefined ? previous?.venue ?? "" : cleanText(input.venue, 80);
   const venue = ["Home", "Away", "Home & Away"].find(location => location.toLowerCase() === venueInput.toLowerCase()) ?? venueInput;
-  const rinks = venue === "Away" ? [] : readRinks(input.rinks === undefined && previous ? storedRinks(previous.rinks_json) : input.rinks);
+  const requested = input.rinks === undefined && previous ? storedRinks(previous.rinks_json) : input.rinks;
+  const unreservedEvent = competition === "Club event" && (venue === "Away" || (Array.isArray(requested) && requested.length === 0));
+  const rinks = venue === "Away" || unreservedEvent ? [] : readRinks(requested);
   const result = input.result === undefined ? previous?.result_text ?? "" : cleanText(input.result, 120);
-  const slot = venue === "Away" ? "" : fixtureSlot(time);
-  if (!isClubDate(date) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time) ||
-      (!slot && venue !== "Away") || !opponent || !competition || rinks === null) return null;
+  const slot = venue === "Away" || unreservedEvent ? "" : fixtureSlot(time);
+  if (!isClubDate(date) || (!(unreservedEvent && !time) && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) ||
+      (!slot && venue !== "Away" && !unreservedEvent) || !opponent || !competition || rinks === null) return null;
   return { date, time, opponent, competition, venue, rinks, slot, result };
 }
 
