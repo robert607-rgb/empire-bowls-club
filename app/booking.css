@@ -197,3 +197,18 @@
 .directory-email summary { cursor: pointer; font-weight: 700; }
 .directory-email label { display: block; margin: .75rem 0; }
 .directory-email textarea { display: block; width: 100%; color: #172e24; background: #fff; }
+
+.rink-booking-tool .booking-colour-settings > summary,
+.admin-zone .directory-email > summary {
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  width:100%;padding:14px 0;list-style:none;color:#10395e;
+  font-size:18px;line-height:1.35;overflow-wrap:normal;word-break:normal;
+}
+.rink-booking-tool .booking-colour-settings > summary::after,
+.admin-zone .directory-email > summary::after {content:"+";color:#125341;font-size:22px}
+.rink-booking-tool .booking-colour-settings[open] > summary::after,
+.admin-zone .directory-email[open] > summary::after {content:"−"}
+.rink-booking-tool .booking-colour-options label {min-width:0;color:#10395e}
+.member-selection-alerts > div {background:#fff6dc;color:#10395e;padding:18px;border-left:5px solid #efbd33;border-radius:10px;margin-bottom:14px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.member-selection-alerts > div :is(b,span,button) {color:#10395e;overflow-wrap:anywhere}
+.member-selection-alerts > div button.outline {background:white;border:1px solid #10395e;color:#10395e;margin-left:auto}
