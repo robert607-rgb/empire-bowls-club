@@ -16,12 +16,12 @@
 }
 
 .navigation {
-  --nav-surface: var(--surface, var(--cream, #fff));
-  --nav-ink: var(--ink, #18232d);
-  --nav-border: var(--line, #b7c4cd);
-  --nav-hover: var(--surface-muted, color-mix(in srgb, var(--nav-ink) 9%, var(--nav-surface)));
-  --nav-active: var(--action, var(--navy, var(--deep, #234d67)));
-  --nav-active-ink: var(--action-text, white);
+  --nav-surface: #fff8e8;
+  --nav-ink: #102f50;
+  --nav-border: #9eafbb;
+  --nav-hover: #dcebf4;
+  --nav-active: #10395e;
+  --nav-active-ink: #fff;
   min-width: 0;
 }
 
@@ -29,7 +29,7 @@
   display: none;
 }
 
-.tools {
+.navigation .tools {
   display: grid;
   gap: 8px;
   padding: 9px;
@@ -51,7 +51,7 @@
 .navigation .label {
   display: block;
   margin: 2px 8px 4px;
-  color: inherit;
+  color: #225a65;
   font-family: inherit;
   font-size: .78rem;
   font-weight: 700;
@@ -70,7 +70,7 @@
   border: 1px solid transparent;
   border-radius: 7px;
   background: transparent;
-  color: inherit;
+  color: var(--nav-ink);
   font: inherit;
   font-size: .9rem;
   font-weight: 650;
@@ -92,10 +92,17 @@
 .navigation .group > button[aria-current="true"] {
   background: var(--nav-active);
   color: var(--nav-active-ink);
+  box-shadow: inset 4px 0 #f5cb52;
+}
+
+.navigation .group > button :is(span, b),
+.navigation .toggle strong {
+  color: inherit;
 }
 
 .navigation button:focus-visible {
   outline: 2px solid var(--nav-ink);
+  box-shadow: 0 0 0 5px #fff;
   outline-offset: 2px;
 }
 
@@ -125,11 +132,11 @@
     margin: 0 0 3px;
   }
 
-  .tools {
+  .navigation .tools {
     display: none;
   }
 
-  .tools[data-open="true"] {
+  .navigation .tools[data-open="true"] {
     display: grid;
     margin-top: 6px;
   }
