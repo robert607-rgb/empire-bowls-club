@@ -6000,21 +6000,21 @@ main .status.success{background:#e4f4e9;color:#174b31!important;border-color:#21
 .emp-calendar-controls :is(select,input,button) {width:100%;height:46px;padding:8px 10px;border:1px solid #728797;border-radius:7px;background:white;color:#10395e;font:16px Arial;margin-top:5px}
 .emp-calendar-controls button {background:#10395e;color:white;font-weight:700;cursor:pointer}
 .emp-calendar-controls button:hover {text-decoration:underline}
-.emp-calendar h3 {font:700 25px Georgia;color:#ffe198;margin:30px 0 12px}
-.emp-calendar article {background:#fff9ed;border-left:5px solid #efc446;border-radius:10px;display:grid;grid-template-columns:66px minmax(0,1fr) auto;align-items:center;gap:18px;padding:16px;margin:10px 0;color:#10395e;overflow-wrap:anywhere}
+.emp-calendar h3 {font:700 25px Georgia;color:#ffe198;margin:24px 0 9px}
+.emp-calendar article {background:#fff9ed;border-left:5px solid #efc446;border-radius:10px;display:grid;grid-template-columns:66px minmax(0,1fr) auto;align-items:center;gap:14px;padding:8px 14px;margin:6px 0;color:#10395e;overflow-wrap:anywhere}
 .emp-calendar article[data-event=true] {border-color:#48b695;background:#edf8f0}
 .emp-calendar time {display:grid;text-align:center;background:#10395e;color:white;border-radius:8px;padding:7px;font:bold 13px Arial;text-transform:uppercase}
 .emp-calendar time strong {font:700 27px Georgia;color:white}
 .emp-calendar small {font:bold 12px Arial;letter-spacing:.09em;text-transform:uppercase;color:#13604d}
-.emp-calendar article h4 {font:700 clamp(19px,2vw,25px)/1.25 Georgia;color:#10395e;margin:3px 0}
-.emp-calendar article p {color:#334f62;margin:0;font:16px/1.45 Arial}
+.emp-calendar article h4 {font:700 clamp(19px,2vw,23px)/1.18 Georgia;color:#10395e;margin:1px 0}
+.emp-calendar article p {color:#334f62;margin:0;font:16px/1.3 Arial}
 .emp-match-status {display:flex;flex-wrap:wrap;align-items:center;gap:10px;max-width:260px}
-.emp-match-status span {padding:6px 14px;background:#d6ecdf;border-radius:16px;color:#104933;font-weight:bold}
+.emp-match-status span {padding:3px 11px;background:#d6ecdf;border-radius:16px;color:#104933;font-weight:bold}
 .emp-match-status span[data-away=true] {background:#dceaf9;color:#163d65}
 .emp-calendar article[data-cancelled=true] {border-color:#b24545}
 .emp-calendar article[data-cancelled=true] .emp-match-status {color:#932b34}
 @media(max-width:740px){
- .emp-calendar article {grid-template-columns:50px minmax(0,1fr);gap:8px 12px;padding:12px}
+ .emp-calendar article {grid-template-columns:50px minmax(0,1fr);gap:4px 10px;padding:7px 10px}
  .emp-match-status {grid-column:2}
  .emp-match-status:empty {display:none}
 }
