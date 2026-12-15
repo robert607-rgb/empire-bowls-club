@@ -96,7 +96,7 @@ function readFixture(value: unknown, previous?: FixtureRow): FixtureDetails | nu
   const competition = input.competition === undefined ? previous?.competition ?? "" : cleanText(input.competition, 160);
   const venueInput = input.venue === undefined ? previous?.venue ?? "" : cleanText(input.venue, 80);
   const venue = ["Home", "Away", "Home & Away"].find(location => location.toLowerCase() === venueInput.toLowerCase()) ?? venueInput;
-  const rinks = readRinks(input.rinks === undefined && previous ? storedRinks(previous.rinks_json) : input.rinks);
+  const rinks = venue === "Away" ? [] : readRinks(input.rinks === undefined && previous ? storedRinks(previous.rinks_json) : input.rinks);
   const result = input.result === undefined ? previous?.result_text ?? "" : cleanText(input.result, 120);
   const slot = venue === "Away" ? "" : fixtureSlot(time);
   if (!isClubDate(date) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time) ||
@@ -151,9 +151,10 @@ export async function PUT(request: Request) {
     }
 
     const fixture = readFixture(input, current);
-    if (!fixture || !Array.isArray(fixture.rinks)) return problem("Enter a valid date, time, opponent, competition and at least one rink.", 400);
+    if (!fixture || !Array.isArray(fixture.rinks)) return problem("Enter the match details and select at least one rink for home games.", 400);
     if (input.cancelled !== undefined && typeof input.cancelled !== "boolean") return problem("Choose a valid fixture status.", 400);
     const cancelled = input.cancelled === undefined ? Boolean(current.cancelled) : input.cancelled;
+    const matchCount = fixture.venue === "Away" ? current.rink_count : fixture.rinks.length;
     const reserveRinks = !cancelled && fixture.venue !== "Away";
     if (reserveRinks && isMaintenanceSlot(fixture.date, fixture.slot)) return problem("That time is in the protected Friday maintenance session.", 409);
     if (cancelled) await ensureSignupDetails(db);
@@ -165,7 +166,7 @@ export async function PUT(request: Request) {
         WHERE id = ? AND revision = ? AND NOT EXISTS (SELECT 1 FROM empire_fixtures f
           WHERE f.id != ? AND f.fixture_date = ? AND f.start_time = ? AND lower(trim(f.opponent)) = lower(trim(?))
               AND lower(trim(f.competition)) = lower(trim(?)))`)
-        .bind(fixture.date, fixture.time, fixture.opponent, fixture.competition, fixture.rinks.length,
+        .bind(fixture.date, fixture.time, fixture.opponent, fixture.competition, matchCount,
           JSON.stringify(fixture.rinks), fixture.slot, fixture.venue, Number(cancelled), fixture.result || null,
           revision, id, previousRevision, id, fixture.date, fixture.time, fixture.opponent, fixture.competition),
       db.prepare(`DELETE FROM empire_bookings WHERE fixture_key = ? AND ${updated}`).bind(current.booking_key, id, revision),
@@ -178,7 +179,7 @@ export async function PUT(request: Request) {
     if (!results[0].meta.changes) return problem("This fixture changed or a fixture with those details already exists. Nothing was changed.", 409);
     const saved: FixtureRow = {
       ...current, fixture_date: fixture.date, start_time: fixture.time, opponent: fixture.opponent, competition: fixture.competition,
-      rink_count: fixture.rinks.length, rinks_json: JSON.stringify(fixture.rinks), time_slot: fixture.slot, venue: fixture.venue,
+      rink_count: matchCount, rinks_json: JSON.stringify(fixture.rinks), time_slot: fixture.slot, venue: fixture.venue,
       cancelled: Number(cancelled), result_text: fixture.result || null, revision,
     };
     return Response.json({ fixture: mapFixture(saved, true) });
@@ -197,7 +198,7 @@ export async function POST(request: Request) {
     }
     const fixtures = input.fixtures.map(value => readFixture(value));
     const invalid = fixtures.findIndex(fixture => !fixture);
-    if (invalid >= 0) return problem(`Row ${invalid + 2} needs a valid date, time, opponent, competition and 1–6 rinks.`, 400);
+    if (invalid >= 0) return problem(`Row ${invalid + 2} needs a valid date, time, opponent, competition and, for home games, 1–6 rinks.`, 400);
     const validFixtures = fixtures as FixtureDetails[];
     const duplicateRows = new Set<string>();
     for (const fixture of validFixtures) {
