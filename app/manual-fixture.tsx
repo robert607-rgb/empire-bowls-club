@@ -22,20 +22,20 @@ export default function ManualFixture({ fixture, onSaved, onCancel }: {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState(false);
-  const [rinks, setRinks] = useState(fixture?.rinks ?? [1]);
+  const [rinks, setRinks] = useState<number[]>(fixture?.venue === "Away" ? [] : fixture?.rinks ?? [1]);
   const [venue, setVenue] = useState(fixture?.venue ?? "Home");
   const [cancelled, setCancelled] = useState(Boolean(fixture?.cancelled));
   const reserveRinks = venue !== "Away" && !cancelled;
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!rinks.length) {
+    if (venue !== "Away" && !rinks.length) {
       setMessage("Select at least one rink.");
       setError(true);
       return;
     }
     const form = event.currentTarget;
-    const values = { ...Object.fromEntries(new FormData(form)), rinks, venue };
+    const values = { ...Object.fromEntries(new FormData(form)), rinks: venue === "Away" ? [] : rinks, venue };
     setBusy(true);
     setMessage("");
     setError(false);
@@ -87,14 +87,14 @@ export default function ManualFixture({ fixture, onSaved, onCancel }: {
             </select>
           </label>}
         </div>
-        <fieldset className="fixture-rink-options">
+        {venue === "Away" ? <p>Away fixture · No rinks will be reserved at Empire.</p> : <fieldset className="fixture-rink-options">
           <legend>{reserveRinks ? "Rinks to reserve" : "Match rinks"}</legend>
           {[1, 2, 3, 4, 5, 6].map(rink => <label key={rink}>
             <input type="checkbox" checked={rinks.includes(rink)} onChange={event => setRinks(previous =>
               event.target.checked ? [...previous, rink].sort((a, b) => a - b) : previous.filter(number => number !== rink)
             )} />Rink {rink}
           </label>)}
-        </fieldset>
+        </fieldset>}
         {reserveRinks && <p>Rinks are reserved in the session containing the start time. Friday 10am maintenance and occupied rinks are unavailable.</p>}
         {cancelled && <p>Saving as cancelled releases the rinks, closes member sign-ups and removes team selection alerts.</p>}
         <div className="fixture-admin-actions">
