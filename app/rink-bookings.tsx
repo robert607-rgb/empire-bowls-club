@@ -1,6 +1,5 @@
 "use client";
 
-import { RinkMaintenance } from "./rink-maintenance";
 import { BookingNotes } from "./booking-notes";
 import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { clubToday, isClubDate } from "../lib/club-date";
@@ -38,7 +37,7 @@ export default function RinkBookings({ headers, updateEvent, memberName, members
   const [date, setDate] = useState(clubToday);
   const [board, setBoard] = useState<Board | null>(null);
   const [selected, setSelected] = useState<BookingSelection[]>([]);
-  const [bookingType, setBookingType] = useState<BookingType>("Roll Up");
+  const [bookingType, setBookingType] = useState<BookingType | "Maintenance">("Roll Up");
   const [memberId, setMemberId] = useState("");
   const [pending, setPending] = useState(false);
   const [loadError, setLoadError] = useState("");
@@ -87,6 +86,7 @@ export default function RinkBookings({ headers, updateEvent, memberName, members
   const displayDate = isClubDate(date) ? dateFormat.format(new Date(`${date}T12:00:00Z`)) : "";
 
   function clearSelection() {
+    setBookingType("Roll Up");
     setSelected([]);
     setError("");
     setNotice("");
@@ -131,9 +131,33 @@ export default function RinkBookings({ headers, updateEvent, memberName, members
     }
   }
 
+  async function maintenance(slot: BookingSelection, closed: boolean) {
+    setPending(true);
+    setError("");
+    setNotice("");
+    try {
+      const response = await fetch(bookingURL, {
+        method:"PUT", headers:{...headers,"content-type":"application/json"},
+        body:JSON.stringify({action:"maintenance",date,rinkNumber:slot.rinkNumber,timeSlot:slot.timeSlot,closed})
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Could not update maintenance.");
+      clearSelection();
+      setNotice(formatBookingSelection(slot) + (closed ? " closed for maintenance." : " reopened."));
+      window.dispatchEvent(new Event(updateEvent));
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not update maintenance.");
+    } finally { setPending(false); }
+  }
+
   function confirm(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pending || !selected.length) return;
+    if (admin && bookingType === "Maintenance") {
+      if (selected.length !== 1) return setError("Choose one session for rink maintenance.");
+      void maintenance(selected[0], true);
+      return;
+    }
     if (admin && !members.some(member => member.id === Number(memberId))) {
       setError("Choose a member.");
       return;
@@ -192,11 +216,12 @@ export default function RinkBookings({ headers, updateEvent, memberName, members
                 if (booking && !checked) {
                   const fallback = describeBooking(booking.bookingName, booking.fixtureKey);
                   const type = booking.bookingType ?? (booking.id === null ? "Maintenance" : fallback.bookingType);
-                  const state = booking.canCancel ? "Remove" : booking.id === null ? "Unavailable" : "Booked";
+                  const reopen = admin && type === "Maintenance" && booking.id === null;
+                  const state = reopen ? "Reopen" : booking.canCancel ? "Remove" : booking.id === null ? "Unavailable" : "Booked";
                   return <td key={rinkNumber}><button type="button" className="taken"
                     aria-label={`${label}, ${booking.bookingName}, ${state}`}
-                    disabled={pending || !booking.canCancel} style={colourStyle(current.colours[type])}
-                    onClick={() => remove(booking)}>
+                    disabled={pending || (!booking.canCancel && !reopen)} style={colourStyle(current.colours[type])}
+                    onClick={() => { if (!reopen) remove(booking); else if (window.confirm(`Reopen ${label} on ${displayDate}?`)) void maintenance(selection,false); }}>
                     <b>{booking.bookingLabel ?? fallback.bookingLabel}</b><span>{type} · {state}</span>
                   </button></td>;
                 }
@@ -227,7 +252,7 @@ export default function RinkBookings({ headers, updateEvent, memberName, members
             <li key={bookingKey(selection)}>{formatBookingSelection(selection)}{occupied.has(bookingKey(selection)) && " · Unavailable"}</li>
           )}</ul>
         </div>
-        {admin ? <label><span id={memberLabel}>Member</span>
+        {bookingType === "Maintenance" ? null : admin ? <label><span id={memberLabel}>Member</span>
           <select aria-labelledby={memberLabel} required value={memberId} disabled={pending} onChange={event => setMemberId(event.target.value)}>
             <option value="">Choose a member</option>
             {members.map(member => <option key={member.id} value={member.id}>{member.name}</option>)}
@@ -235,25 +260,18 @@ export default function RinkBookings({ headers, updateEvent, memberName, members
         </label> : <label>Booking for<input value={memberName ?? ""} readOnly /></label>}
         <label><span id={typeLabel}>Booking type</span>
           <select aria-labelledby={typeLabel} value={bookingType} disabled={pending} onChange={event => {
-            if (isBookingType(event.target.value)) setBookingType(event.target.value);
+            if (admin && event.target.value === "Maintenance") setBookingType("Maintenance");
+            else if (isBookingType(event.target.value)) setBookingType(event.target.value);
           }}>
             {bookingTypes.map(type => <option key={type}>{type}</option>)}
+            {admin && <option value="Maintenance">Rink maintenance</option>}
           </select>
         </label>
-        <button className="primary" disabled={pending}>{pending ? "Saving…" : "Confirm booking"}</button>
+        <button className="primary" disabled={pending}>{pending ? "Saving…" : bookingType === "Maintenance" ? "Confirm maintenance" : "Confirm booking"}</button>
         <button className="text-button" type="button" disabled={pending} onClick={clearSelection}>Clear selection</button>
       </form>}
       {notice && <p className="status success" role="status">{notice}</p>}
       {error && <p className="status error" role="alert">{error}</p>}
-      {admin&&current&&<RinkMaintenance key={date} rinks={rinkNumbers} sessions={rinkSessions.map(time=>({value:time,label:time}))}
-        closed={(rinkNumber,timeSlot)=>occupied.get(bookingKey({rinkNumber,timeSlot}))?.bookingType==="Maintenance"}
-        occupied={(rinkNumber,timeSlot)=>Boolean(occupied.get(bookingKey({rinkNumber,timeSlot}))?.id)}
-        buttonClass="outline" update={async(rinkNumber,timeSlot,closed)=>{
-          const response=await fetch(bookingURL,{method:"PUT",headers:{...headers,"content-type":"application/json"},body:JSON.stringify({action:"maintenance",date,rinkNumber,timeSlot,closed})});
-          const result=await response.json() as {error?:string};
-          if(!response.ok)throw new Error(result.error||"Unable to change the selected slot.");
-          clearSelection();await refresh();window.dispatchEvent(new Event(updateEvent));
-        }}/>}
       {admin && current && <BookingColourSettings colours={current.colours} headers={headers} onSaved={colours => {
         setBoard(previous => previous ? { ...previous, colours } : null);
         window.dispatchEvent(new Event(updateEvent));
