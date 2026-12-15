@@ -5925,3 +5925,59 @@ main .status.success{background:#e4f4e9;color:#174b31!important;border-color:#21
 .contact-committee-grid p{margin:0 0 8px;font-size:16px;color:#17394c}.contact-committee-grid a{display:inline-block;min-height:44px;align-content:center;font-size:16px;font-weight:700;color:#174d57;overflow-wrap:anywhere}
 @media(max-width:900px){.contact-committee-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:600px){.contact-committee-grid{grid-template-columns:1fr}}
+
+/* Admin fixtures */
+#admin-panel-fixtures .fixture-workspace {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:20px;
+  color:#10395e;
+}
+#admin-panel-fixtures :is(.fixture-workspace > .manual-fixture,.fixture-admin-list) {
+  background:#fbf4e4;
+  border-radius:12px;
+  border-top:4px solid #e7bd42;
+  padding:clamp(14px,2vw,28px);
+  min-width:0;
+}
+#admin-panel-fixtures :is(h2,h3,legend,label,p,span,b) {color:#10395e;overflow-wrap:anywhere}
+#admin-panel-fixtures .eyebrow {color:#175747}
+#admin-panel-fixtures fieldset {min-width:0;margin:0;padding:0;border:0}
+#admin-panel-fixtures legend {font-weight:750;padding:0;margin:12px 0 6px}
+#admin-panel-fixtures .form-columns {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));
+  gap:14px;
+}
+#admin-panel-fixtures label {display:block;min-width:0;font-size:15px;font-weight:700;margin:0}
+#admin-panel-fixtures :is(input:not([type=checkbox]),select) {
+  display:block;width:100%;min-width:0;box-sizing:border-box;margin-top:5px;
+  padding:9px;border:1px solid #788b99;border-radius:6px;background:white;color:#10395e;
+  font-size:16px;min-height:44px;
+}
+#admin-panel-fixtures .fixture-rink-options {display:flex;flex-wrap:wrap;gap:8px;margin:18px 0 12px}
+#admin-panel-fixtures .fixture-rink-options label {
+  display:flex;align-items:center;gap:7px;padding:8px 10px;min-height:44px;
+  background:white;border:1px solid #92a4b1;border-radius:6px;cursor:pointer
+}
+#admin-panel-fixtures input[type=checkbox] {width:18px;height:18px;margin:0;accent-color:#145949}
+#admin-panel-fixtures .manual-fixture .fixture-admin-actions {margin-top:16px}
+#admin-panel-fixtures .fixture-admin-list ul {display:grid;gap:12px;padding:0;margin:16px 0 0}
+#admin-panel-fixtures .fixture-admin-list li {
+  display:grid;grid-template-columns:minmax(0,1fr);gap:12px;border-radius:8px;
+  border:1px solid #d3d7d8;padding:14px;min-width:0;
+}
+#admin-panel-fixtures .fixture-admin-list li > * {min-width:0}
+#admin-panel-fixtures :is(.fixture-admin-actions,.fixture-result-form) {
+  display:flex;flex-flow:row wrap;gap:8px;justify-content:flex-start
+}
+#admin-panel-fixtures .fixture-result-form label {flex:1 1 14rem}
+#admin-panel-fixtures button {
+  min-height:44px;padding:9px 14px;border-radius:8px;border:1px solid #10395e;
+  background:white;color:#10395e;white-space:normal;max-width:100%;overflow-wrap:anywhere
+}
+#admin-panel-fixtures button.edit-member {background:#10395e;color:white}
+#admin-panel-fixtures button.primary {background:#f5cb52;border-color:#f5cb52;color:#10395e}
+#admin-panel-fixtures button:is(.remove-member,.delete-fixture) {color:#99263a;border-color:#b86b78}
+#admin-panel-fixtures button:hover {text-decoration:underline}
+#admin-panel-fixtures :is(button,input,select):focus-visible {outline:3px solid #14665c;outline-offset:2px}
