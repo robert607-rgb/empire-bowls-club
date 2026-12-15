@@ -217,7 +217,7 @@ function openEmpireEnquiry(data: FormData) {
 }
 
 const fixtureMessage =
-  "The fixtures are taking a winter break — we’ll see you next summer with a full schedule of games!";
+  "Explore the 2027 friendlies and club events.";
 const fixtureHighlights: Array<{ date: string; event: string; type: string }> = [];
 const starterNews: NewsItem[] = [
   {
@@ -727,7 +727,7 @@ function HomePage({
               ))
             ) : (
               <article className="fixture-empty-card">
-                <span>Fixtures taking a winter break</span>
+                <span>2027 season</span>
                 <h3>{fixtureMessage}</h3>
                 <button onClick={() => openPage("Fixtures")}>
                   Visit the fixtures page <span>→</span>
@@ -1420,6 +1420,34 @@ function AboutPage() {
     </section>
   );
 }
+function isEvent(f: Fixture) { return f.competition.toLowerCase() === "club event"; }
+function fixtureTitle(f: Fixture) { return isEvent(f) ? f.opponent : "Empire v " + f.opponent; }
+function fixtureFormat(f: Fixture) {
+  return f.competition.split(" · ")[1] || (f.rinkCount ? f.rinkCount + (f.rinkCount === 1 ? " rink" : " rinks") : "");
+}
+function fixtureType(f: Fixture) { return f.competition.split(" · ")[0]; }
+function monthLabel(key: string) {
+  return new Date(key + "-01T12:00:00Z").toLocaleDateString("en-GB", {month:"long",year:"numeric",timeZone:"UTC"});
+}
+function useFixtureFilters(fixtures: Fixture[]) {
+  const [month, setMonth] = useState("");
+  const [type, setType] = useState("");
+  const [query, setQuery] = useState("");
+  const months = Array.from(new Set(fixtures.map(f=>f.date.slice(0,7)))).sort();
+  const types = Array.from(new Set(fixtures.map(fixtureType)));
+  const matches = fixtures.filter(f=>(!month || f.date.startsWith(month)) && (!type || fixtureType(f)===type)
+    && [f.opponent,f.venue,f.competition,f.result].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
+  const controls = <div className="emp-calendar-controls">
+    <label>Month<select value={month} onChange={e=>setMonth(e.target.value)}><option value="">All months</option>
+      {months.map(m=><option key={m} value={m}>{monthLabel(m)}</option>)}</select></label>
+    <label>Fixture type<select value={type} onChange={e=>setType(e.target.value)}><option value="">All fixtures</option>
+      {types.map(t=><option key={t} value={t}>{t==="Friendly"?"Friendlies":t==="Club event"?"Club events":t}</option>)}</select></label>
+    <label>Search<input type="search" placeholder="Opponent or event" value={query} onChange={e=>setQuery(e.target.value)}/></label>
+    <button type="button" onClick={()=>{setType("");setMonth("");setQuery("")}}>Reset</button>
+  </div>;
+  return {matches, controls};
+}
+
 function FixturesPage() {
   const [fixtures, setFixtures] = useState<Fixture[]>([]);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
@@ -1437,34 +1465,39 @@ function FixturesPage() {
     window.addEventListener("focus", refresh);
     return () => window.removeEventListener("focus", refresh);
   }, []);
+  const {matches,controls} = useFixtureFilters(fixtures);
   const date = clubToday();
-  const upcoming = fixtures.filter(fixture => fixture.date >= date);
-  const past = fixtures.filter(fixture => fixture.date < date).reverse();
-  const renderFixtures = (matches: Fixture[]) => <div className="fixture-list">
-    {matches.map(fixture => (
-      <article key={fixture.id}>
-        <div>
-          <span>{fixture.competition}</span>
-          <b>{displayDate(fixture.date)} · {fixture.time}</b>
+  const upcoming = matches.filter(f=>f.date>=date && !f.result);
+  const past = matches.filter(f=>f.date<date || f.result).reverse();
+  const renderFixtures = (rows: Fixture[]) => <div className="emp-calendar">
+    {rows.map((f,i) => <div key={f.id}>
+      {rows[i-1]?.date.slice(0,7)!==f.date.slice(0,7) && <h3>{monthLabel(f.date.slice(0,7))}</h3>}
+      <article data-event={isEvent(f)} data-cancelled={!!f.cancelled}>
+        <time dateTime={f.date}>{new Date(f.date+"T12:00Z").toLocaleDateString("en-GB",{weekday:"short",timeZone:"UTC"})}<strong>{Number(f.date.slice(-2))}</strong></time>
+        <div><small>{fixtureType(f)}</small><h4>{fixtureTitle(f)}</h4>
+          <p>{[!f.cancelled && (f.time || "Time TBC"),fixtureFormat(f)].filter(Boolean).join(" · ")}</p>
         </div>
-        <h3>Empire v {fixture.opponent}</h3>
-        <div>
-          <p>{[fixture.venue, fixture.cancelled ? "Cancelled" : `${fixture.rinkCount} ${fixture.rinkCount === 1 ? "rink" : "rinks"}`].filter(Boolean).join(" · ")}</p>
-          {fixture.result && <p className="fixture-result"><b>Result</b> {fixture.result}</p>}
+        <div className="emp-match-status">
+          {f.cancelled ? <strong>Cancelled</strong> : <>
+            {(f.venue || !isEvent(f)) && <span data-away={f.venue==="Away"}>{f.venue || "Venue TBC"}</span>}
+            {f.result && <strong>Result · {f.result}</strong>}
+          </>}
         </div>
       </article>
-    ))}
+    </div>)}
   </div>;
   return (
     <section className="page wrap">
       <p className="eyebrow">Club calendar</p>
       <h1>Fixtures and results</h1>
-      <p className="lead">Club matches, friendlies and league fixtures at Empire and away.</p>
+      <p className="lead">2027 friendlies and club events. League fixtures will follow.</p>
       {!!fixtures.length && <>
-        <section aria-labelledby="upcoming-fixtures-heading">
+        {controls}
+        {!matches.length && <p>No fixtures match your filters.</p>}
+        {!!upcoming.length && <section aria-labelledby="upcoming-fixtures-heading">
           <h2 id="upcoming-fixtures-heading">Upcoming fixtures</h2>
           {upcoming.length ? renderFixtures(upcoming) : <p>No upcoming matches have been published.</p>}
-        </section>
+        </section>}
         {!!past.length && <section className="past-fixture-list" aria-labelledby="past-fixtures-heading">
           <h2 id="past-fixtures-heading">Past fixtures and results</h2>
           {renderFixtures(past)}
@@ -1473,7 +1506,7 @@ function FixturesPage() {
       {!fixtures.length && (
         <div className="fixture-empty" role="status">
           <h2>{status === "loading" ? "Checking the fixture list…" : status === "error" ? "The fixture list could not be loaded." : "No fixtures have been published yet."}</h2>
-          {status === "ready" && <p>{fixtureMessage}</p>}
+          
         </div>
       )}
     </section>
@@ -3055,7 +3088,7 @@ function AdminTeamSheetManager({
           <select value={fixtureId ?? ""} onChange={event => chooseFixture(event.target.value)} disabled={editing !== null}>
             <option value="">Standalone match</option>
             {fixtureId && !fixtures.some(fixture => fixture.id === fixtureId) && <option value={fixtureId}>Linked fixture unavailable</option>}
-            {fixtures.filter(fixture => !fixture.cancelled).map(fixture => <option value={fixture.id} key={fixture.id}>{displayDate(fixture.date)} · {fixture.opponent} · {fixture.competition}</option>)}
+            {fixtures.filter(fixture => !isEvent(fixture) && !fixture.cancelled).map(fixture => <option value={fixture.id} key={fixture.id}>{displayDate(fixture.date)} · {fixture.opponent} · {fixture.competition}</option>)}
           </select>
         </label>
         <div className="form-columns">
@@ -3777,7 +3810,7 @@ function SignupFixturePicker({ fixtures, value, onChange }: {
   return <label>Match source
     <select name="fixtureId" value={value} onChange={event => onChange(event.target.value)}>
       <option value="">Standalone event</option>
-      {fixtures.filter(fixture => !fixture.cancelled && fixture.date >= clubToday()).map(fixture => (
+      {fixtures.filter(fixture => !isEvent(fixture) && !fixture.cancelled && fixture.date >= clubToday()).map(fixture => (
         <option key={fixture.id} value={fixture.id}>{displayDate(fixture.date)} · Empire v {fixture.opponent} · {fixture.competition}</option>
       ))}
     </select>
@@ -4394,6 +4427,7 @@ function FixturesPanel({
   onMessage: (message: string) => void;
 }) {
   const [fixtures, setFixtures] = useState<Fixture[]>([]);
+  const {matches, controls} = useFixtureFilters(fixtures);
   const [error, setError] = useState("");
   const [editingFixture, setEditingFixture] = useState<Fixture | null>(null);
   const [deletingFixture, setDeletingFixture] = useState<number | null>(null);
@@ -4427,7 +4461,7 @@ function FixturesPanel({
         return;
       }
       setDeletingFixture(null);
-      onMessage(`Empire v ${fixture.opponent} has been deleted and its rinks released.`);
+      onMessage(`${fixtureTitle(fixture)} has been deleted and its rinks released.`);
       notifyEmpireDataUpdated();
       await refresh();
     } catch {
@@ -4454,8 +4488,8 @@ function FixturesPanel({
       refreshAdminWorkspace(
         "fixtures",
         result.fixture.result
-          ? `Result for Empire v ${fixture.opponent} has been published.`
-          : `Result for Empire v ${fixture.opponent} has been cleared.`,
+          ? `Result for ${fixtureTitle(fixture)} has been published.`
+          : `Result for ${fixtureTitle(fixture)} has been cleared.`,
       );
       return;
     } catch {
@@ -4471,17 +4505,19 @@ function FixturesPanel({
           <p className="eyebrow">Published fixtures</p>
           <h3>{fixtures.length ? `${fixtures.length} ${fixtures.length === 1 ? "fixture" : "fixtures"}` : "No fixtures published yet"}</h3>
         </div>
-        {fixtures.length ? (
+        {controls}
+        {!!fixtures.length && !matches.length && <p>No fixtures match your filters.</p>}
+        {matches.length ? (
           <ul>
-            {fixtures.map((fixture) => (
+            {matches.map((fixture) => (
               <li key={fixture.id}>
                 <div>
-                  <b>Empire v {fixture.opponent}</b>
-                  <span>{displayDate(fixture.date)} · {fixture.time} · {fixture.competition}{fixture.venue && ` · ${fixture.venue}`}{fixture.cancelled && " · Cancelled"} · {fixture.rinkCount} {fixture.rinkCount === 1 ? "rink" : "rinks"}</span>
+                  <b>{fixtureTitle(fixture)}</b>
+                  <span>{[displayDate(fixture.date), fixture.time || (!fixture.cancelled && "Time TBC"), fixtureType(fixture), fixture.venue || (!isEvent(fixture) && !fixture.cancelled && "Venue TBC"), fixtureFormat(fixture), fixture.cancelled && "Cancelled"].filter(Boolean).join(" · ")}</span>
                   {fixture.result && <span className="fixture-admin-result">Result: {fixture.result}</span>}
                 </div>
                 <div className="fixture-admin-actions">
-                  <button
+                  {!isEvent(fixture) && !fixture.cancelled && <button
                     type="button"
                     className="edit-member"
                     onClick={() => {
@@ -4492,7 +4528,7 @@ function FixturesPanel({
                     }}
                   >
                     {fixture.result ? "Edit result" : "Add result"}
-                  </button>
+                  </button>}
                   <button type="button" onClick={() => {
                     setEditingResult(null);
                     setDeletingFixture(null);
@@ -4507,7 +4543,7 @@ function FixturesPanel({
                   }}>Delete fixture</button>
                 </div>
                 {deletingFixture === fixture.id && <div className="fixture-archive-confirm" role="group" aria-label="Confirm fixture deletion">
-                  <p>Delete Empire v {fixture.opponent} on {displayDate(fixture.date)}? The fixture and result will be removed from the public list and its rinks released. Linked team sheets will be archived and selection alerts removed. Current linked sign-ups will be deleted. Past sign-ups will be kept in the admin archive.</p>
+                  <p>Delete {fixtureTitle(fixture)} on {displayDate(fixture.date)}? The fixture and result will be removed from the public list and its rinks released. Linked team sheets will be archived and selection alerts removed. Current linked sign-ups will be deleted. Past sign-ups will be kept in the admin archive.</p>
                   <div className="fixture-admin-actions">
                     <button type="button" className="remove-member" onClick={() => void remove(fixture)}>Confirm deletion</button>
                     <button type="button" onClick={() => setDeletingFixture(null)}>Cancel</button>
@@ -4517,7 +4553,7 @@ function FixturesPanel({
                   onCancel={() => setEditingFixture(null)}
                   onSaved={async () => {
                     setEditingFixture(null);
-                    onMessage(`Empire v ${fixture.opponent} has been updated.`);
+                    onMessage(`${fixtureTitle(fixture)} has been updated.`);
                     await refresh();
                     notifyEmpireDataUpdated();
                   }} />}
