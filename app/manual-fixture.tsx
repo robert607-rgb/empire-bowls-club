@@ -65,8 +65,7 @@ export default function ManualFixture({ fixture, onSaved, onCancel }: {
   }
 
   return <section className="manual-fixture">
-    <h2>{fixture ? "Edit fixture" : "Create an individual fixture"}</h2>
-    {!fixture && <p>Add one match here, or use the Excel workbook below for a batch.</p>}
+    <h2>{fixture ? "Edit fixture" : "Add fixture"}</h2>
     <form onSubmit={save}>
       <fieldset disabled={busy}>
         <legend>Match details</legend>
