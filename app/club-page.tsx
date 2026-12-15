@@ -2919,7 +2919,7 @@ function AdminTeamSheetManager({
     const location = matchLocations.find(value => value === fixture.venue) ?? "Home";
     setVenue(location);
     setRinks(current => current.map(rink => ({ ...rink, venue: undefined })));
-    changeRinkCount(fixture.rinkCount);
+    changeRinkCount(fixture.rinkCount || 1);
   };
   const edit = (sheet: TeamSheet) => {
     setEditing(sheet);
