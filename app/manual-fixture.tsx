@@ -25,17 +25,24 @@ export default function ManualFixture({ fixture, onSaved, onCancel }: {
   const [rinks, setRinks] = useState<number[]>(fixture?.venue === "Away" ? [] : fixture?.rinks ?? [1]);
   const [venue, setVenue] = useState(fixture?.venue ?? "Home");
   const [cancelled, setCancelled] = useState(Boolean(fixture?.cancelled));
-  const reserveRinks = venue !== "Away" && !cancelled;
+  const [kind, setKind] = useState(fixture?.competition === "Club event" ? "Club event" :
+    !fixture || /^Friendly(?: · |$)/.test(fixture.competition) ? "Friendly" : "Other");
+  const eventOnly = kind === "Club event";
+  const reserveRinks = venue !== "Away" && !cancelled && (!eventOnly || rinks.length > 0);
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (venue !== "Away" && !rinks.length) {
+    if (!eventOnly && venue !== "Away" && !rinks.length) {
       setMessage("Select at least one rink.");
       setError(true);
       return;
     }
     const form = event.currentTarget;
-    const values = { ...Object.fromEntries(new FormData(form)), rinks: venue === "Away" ? [] : rinks, venue };
+    const fields = new FormData(form);
+    const format = String(fields.get("format") || "").trim();
+    fields.delete("format");
+    if (kind !== "Other") fields.set("competition", kind === "Friendly" && format ? `Friendly · ${format}` : kind);
+    const values = { ...Object.fromEntries(fields), rinks: venue === "Away" ? [] : rinks, venue };
     setBusy(true);
     setMessage("");
     setError(false);
@@ -51,6 +58,7 @@ export default function ManualFixture({ fixture, onSaved, onCancel }: {
       if (!response.ok) throw new Error(data.error || "Could not save this fixture.");
       if (!fixture) {
         form.reset();
+        setKind("Friendly");
         setRinks([1]);
         setVenue("Home");
       }
@@ -70,10 +78,22 @@ export default function ManualFixture({ fixture, onSaved, onCancel }: {
       <fieldset disabled={busy}>
         <legend>Match details</legend>
         <div className="form-columns">
-          <label>Opponent<input name="opponent" required maxLength={160} defaultValue={fixture?.opponent} /></label>
-          <label>League / competition<input name="competition" required maxLength={160} defaultValue={fixture?.competition} /></label>
+          <label>Fixture type
+            <select value={kind} onChange={e => {
+              const next = e.target.value;
+              if (next === "Club event") setRinks([]);
+              setKind(next);
+            }}>
+              <option>Friendly</option>
+              <option value="Other">League or competition</option>
+              <option>Club event</option>
+            </select>
+          </label>
+          <label>{eventOnly ? "Event name" : "Opponent"}<input name="opponent" required maxLength={160} defaultValue={fixture?.opponent} /></label>
+          {kind === "Other" && <label>League or competition name<input key="league" name="competition" required maxLength={160} defaultValue={fixture?.competition && !/^(Friendly(?: · .*)?|Club event)$/.test(fixture.competition) ? fixture.competition : ""} /></label>}
+          {kind === "Friendly" && <label>Match format (optional)<input key="format" name="format" maxLength={80} placeholder="e.g. 5 triples or 4 rinks" defaultValue={fixture?.competition.split(" · ")[1] ?? ""} /></label>}
           <label>Date<input name="date" type="date" required defaultValue={fixture?.date} /></label>
-          <label>Start time<input name="time" type="time" required defaultValue={fixture?.time} /></label>
+          <label>Start time<input name="time" type="time" required={!eventOnly || reserveRinks} defaultValue={fixture?.time} /></label>
           <label>Match venue
             <select value={venue} onChange={event => setVenue(event.target.value)}>
               <option value="">Home / venue not recorded</option>
@@ -88,7 +108,7 @@ export default function ManualFixture({ fixture, onSaved, onCancel }: {
           </label>}
         </div>
         {venue === "Away" ? <p>Away fixture · No rinks will be reserved at Empire.</p> : <fieldset className="fixture-rink-options">
-          <legend>{reserveRinks ? "Rinks to reserve" : "Match rinks"}</legend>
+          <legend>{eventOnly ? "Rinks to reserve (optional)" : reserveRinks ? "Rinks to reserve" : "Match rinks"}</legend>
           {[1, 2, 3, 4, 5, 6].map(rink => <label key={rink}>
             <input type="checkbox" checked={rinks.includes(rink)} onChange={event => setRinks(previous =>
               event.target.checked ? [...previous, rink].sort((a, b) => a - b) : previous.filter(number => number !== rink)
