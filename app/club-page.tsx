@@ -2043,7 +2043,7 @@ function MemberZone({
   const [files, setFiles] = useState<ClubFile[]>([]);
   const [teamSheets, setTeamSheets] = useState<TeamSheet[]>([]);
   const [identity,setIdentity]=useState<{id:number;name:string}|null>(null);
-  const [alerts,setAlerts]=useState<{id:number;opponent:string;competition:string;date:string;role:string;startTime?:string;venue?:string}[]>([]);
+  const [alerts,setAlerts]=useState<{id:number;version:string;opponent:string;competition:string;date:string;role:string;startTime?:string;venue?:string}[]>([]);
   const [error, setError] = useState("");
   const tabs = [
     { id: "bookings", panel: "bookings", label: "Rink Booking", playing: true },
@@ -2058,6 +2058,17 @@ function MemberZone({
   const availableTabs = tabs.filter((tab) => !("playing" in tab) || playing);
   const [selectedTab, setMemberTab] = useState<(typeof tabs)[number]["id"] | null>(null);
   const memberTab = availableTabs.find((tab) => tab.id === selectedTab)?.id ?? availableTabs[0].id;
+  useEffect(() => {
+    if (memberTab !== "team" || !identity || !alerts.length) return;
+    const seen = alerts.filter(a=>teamSheets.some(sheet=>sheet.id===a.id)).map(({id,version})=>({id,version}));
+    if (!seen.length) return;
+    void fetch("/api/empire/member-home", {
+      method:"POST", headers:{"content-type":"application/json"}, body:JSON.stringify({seen})
+    }).then(response=>{
+      if (!response.ok) throw new Error();
+      setAlerts(current=>current.filter(a=>!seen.some(item=>item.id===a.id && item.version===a.version)));
+    }).catch(()=>setError("Could not mark selections as read. Please reopen Team Sheets."));
+  },[memberTab,identity,alerts,teamSheets]);
   const [directorySearch, setDirectorySearch] = useState("");
   const headers = useMemo(() => apiHeaders("member", password), [password]);
   const refresh = useCallback(async () => {
@@ -2115,7 +2126,7 @@ function MemberZone({
           Leave area
         </button>
       </div>
-      {playing&&!!alerts.length&&<section className="member-selection-alerts" aria-label="Your match selections">{alerts.filter(alert=>alert.date>=clubToday()).map(alert=><div key={alert.id}><b>{alert.role==='reserve'?'You are a reserve':'You have been selected'} for Empire v {alert.opponent}</b><span>{displayDate(alert.date)} · {alert.competition}{alert.startTime ? ` · ${alert.startTime}` : ''}{alert.venue ? ` · ${alert.venue}` : ''}</span><button type="button" className="outline" onClick={()=>setMemberTab('team')}>View team sheets</button></div>)}</section>}
+      {playing&&memberTab!=="team"&&!!alerts.length&&<section className="member-selection-alerts" aria-label="Your match selections">{alerts.filter(alert=>alert.date>=clubToday()).map(alert=><div key={alert.id}><b>{alert.role==='reserve'?'You are a reserve':'You have been selected for a team'} · Empire v {alert.opponent}</b><span>{displayDate(alert.date)} · {alert.competition}{alert.startTime ? ` · ${alert.startTime}` : ''}{alert.venue ? ` · ${alert.venue}` : ''}</span><button type="button" className="outline" onClick={()=>setMemberTab('team')}>View team sheets</button></div>)}</section>}
       <PortalWorkspace role="member" tools={availableTabs.map(({ id, label }) => [id, label])}
         active={memberTab} choose={setMemberTab}>
       {memberTab === "bookings" && <RinkBookings headers={headers} memberName={identity?.name} updateEvent={EMPIRE_DATA_UPDATED_EVENT} />}
