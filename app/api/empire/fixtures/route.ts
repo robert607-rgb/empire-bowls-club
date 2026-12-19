@@ -195,8 +195,9 @@ export async function POST(request: Request) {
   if (!sameOrigin(request)) return problem("Invalid request origin.", 403);
   try {
     const input = await readJson(request);
-    if (!Array.isArray(input.fixtures) || !input.fixtures.length || input.fixtures.length > 200) {
-      return problem("Upload between 1 and 200 fixture rows at a time.", 400);
+    if (Array.isArray(input.fixtures) && input.fixtures.length > 1) return problem("Seasonal fixture lists are managed by Bowls Club Digital. Add individual fixtures here.", 403);
+    if (!Array.isArray(input.fixtures) || !input.fixtures.length) {
+      return problem("Enter one fixture at a time.", 400);
     }
     const fixtures = input.fixtures.map(value => readFixture(value));
     const invalid = fixtures.findIndex(fixture => !fixture);
